@@ -1,0 +1,58 @@
+# Nuxt dev/build outputs
+.output
+.data
+.nuxt
+.nitro
+.cache
+dist
+
+# Node dependencies
+node_modules
+
+# Logs
+logs
+*.log
+
+# Misc
+.DS_Store
+.fleet
+.idea
+
+# Local env files
+.env
+.env.*
+!.env.example
+
+# Wrangler local state (D1 database, etc.)
+.wrangler/
+
+# Wrangler config (contains production IDs)
+wrangler.toml
+
+# Screenshots and design references
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.svg
+*.ico
+ui.png
+
+# Stitch design exports (design source, not application code)
+Clients Review/
+Ella inventory_stitch_new_project_init/
+
+# Browser automation logs
+.playwright-mcp/
+
+# Agent working notes
+.agents/
+
+# Root-level scratch docs
+error handling.md
+error-handling-diagram.html
+error-handling-diagram.visual-check.json
+
+# Market and competitor research (internal only, not client-facing)
+Research Data/
