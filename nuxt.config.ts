@@ -41,7 +41,15 @@ export default defineNuxtConfig({
     },
     // Public config (exposed to client)
     public: {
-      demo: false, // Set via NUXT_PUBLIC_DEMO env var
+    },
+  },
+
+  // The default vite-node request timeout is 60s, which this app blows past on
+  // a cold start (Nitro alone takes ~36s), so the first page load fails with
+  // "Request timeout after 60000ms for type: module".
+  vite: {
+    viteNode: {
+      requestTimeout: 300_000,
     },
   },
 

@@ -1,0 +1,407 @@
+#!/usr/bin/env node
+/**
+ * manifest-lint - validate a project manifest against manifest.schema.ts.
+ *
+ * Usage:
+ *   manifest-lint <path/to/testkit.manifest.ts> [--strict] [--quiet]
+ *
+ * Exit codes:
+ *   0  no errors
+ *   1  errors found
+ *   2  bad usage
+ *
+ * Zero dependencies. Node 24 strips the TypeScript types natively, so the
+ * manifest is imported directly.
+ */
+
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+
+const VALID_TYPES = new Set([
+  'string', 'text', 'integer', 'decimal', 'boolean', 'date', 'datetime',
+  'uuid', 'enum', 'email', 'url', 'json', 'file',
+]);
+const VALID_LAYERS = new Set(['unit', 'integration', 'e2e', 'db']);
+const VALID_KINDS = new Set([
+  'field', 'entity', 'relation', 'lifecycle', 'concurrency', 'money', 'auth', 'data',
+]);
+const VALID_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+const VALID_ONDELETE = new Set(['restrict', 'cascade', 'set null', 'no action']);
+
+// Bad-input strings per field type, mirroring EDGE_CASES in the schema.
+const EDGE_INPUT_COUNT = {
+  string: 5, text: 4, integer: 7, decimal: 7, boolean: 3, date: 3,
+  datetime: 3, uuid: 3, enum: 3, email: 4, url: 3, json: 3, file: 3,
+};
+
+const errors = [];
+const warnings = [];
+const notes = [];
+
+const err = (code, where, msg) => errors.push({ code, where, msg });
+const warn = (code, where, msg) => warnings.push({ code, where, msg });
+
+// ── argument parsing ────────────────────────────────────────────────────────
+const argv = process.argv.slice(2);
+const flags = new Set(argv.filter((a) => a.startsWith('--')));
+let matrixPath = null;
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === '--matrix') {
+    matrixPath = argv[i + 1] ?? null;
+    i++;
+  }
+}
+const positional = argv.filter((a, i) => !a.startsWith('--') && !(argv[i - 1] === '--matrix'));
+const strict = flags.has('--strict');
+const quiet = flags.has('--quiet');
+
+if (positional.length !== 1) {
+  console.error('usage: manifest-lint <manifest.ts> [--strict] [--quiet] [--matrix <traceability.md>]');
+  process.exit(2);
+}
+
+const file = resolve(positional[0]);
+
+// ── load ────────────────────────────────────────────────────────────────────
+let manifest;
+try {
+  const mod = await import(pathToFileURL(file).href);
+  manifest = mod.manifest ?? mod.default;
+} catch (e) {
+  console.error(`manifest-lint: cannot load ${file}`);
+  console.error(`  ${e.message.split('\n')[0]}`);
+  process.exit(1);
+}
+
+if (!manifest || typeof manifest !== 'object') {
+  console.error(`manifest-lint: ${file} does not export a "manifest" object`);
+  process.exit(1);
+}
+
+// ── project ─────────────────────────────────────────────────────────────────
+if (!manifest.project?.name) err('E001', 'project.name', 'is required');
+if (!manifest.project?.stack?.language) err('E002', 'project.stack.language', 'is required');
+if (!manifest.project?.stack?.framework) err('E003', 'project.stack.framework', 'is required');
+if (manifest.project?.stack?.framework?.startsWith('todo')) {
+  warn('W001', 'project.stack.framework', `still a placeholder: ${manifest.project.stack.framework}`);
+}
+if (!manifest.nonFunctional) {
+  err('E004', 'nonFunctional', 'is required (latencyP95Ms, errorRateMax)');
+}
+
+// ── roles ───────────────────────────────────────────────────────────────────
+const roles = manifest.roles ?? [];
+const roleIds = new Set();
+if (!roles.length) err('E005', 'roles', 'at least one role is required');
+for (const r of roles) {
+  if (!r.id) err('E006', 'roles', 'a role is missing an id');
+  else if (roleIds.has(r.id)) err('E007', `roles.${r.id}`, 'duplicate role id');
+  else roleIds.add(r.id);
+  if (!r.permissions?.length) warn('W002', `roles.${r.id}`, 'has no permissions listed');
+}
+
+// ── entities ────────────────────────────────────────────────────────────────
+const entities = manifest.entities ?? [];
+const entityIds = new Set();
+if (!entities.length) err('E008', 'entities', 'at least one entity is required');
+
+for (const e of entities) {
+  if (!e.id) { err('E009', 'entities', 'an entity is missing an id'); continue; }
+  if (entityIds.has(e.id)) err('E010', `entities.${e.id}`, 'duplicate entity id');
+  entityIds.add(e.id);
+  if (!e.table) err('E011', `entities.${e.id}.table`, 'is required');
+  if (!e.pk) err('E012', `entities.${e.id}.pk`, 'is required');
+  if (!e.fields?.length) { err('E013', `entities.${e.id}.fields`, 'must not be empty'); continue; }
+
+  const fieldNames = new Set();
+  for (const f of e.fields) {
+    const where = `entities.${e.id}.fields.${f.name}`;
+    if (!f.name) { err('E014', `entities.${e.id}.fields`, 'a field is missing a name'); continue; }
+    if (fieldNames.has(f.name)) err('E015', where, 'duplicate field name');
+    fieldNames.add(f.name);
+    if (!VALID_TYPES.has(f.type)) err('E016', where, `unknown type "${f.type}"`);
+    if (f.type === 'enum' && !f.enum?.length) err('E017', where, 'enum type needs an enum[] list');
+    if (f.type === 'decimal') {
+      if (f.scale === undefined) err('E018', where, 'decimal needs an explicit scale (money and quantity must never be float)');
+      if (f.precision !== undefined && f.scale !== undefined && f.precision <= f.scale) {
+        warn('W003', where, `precision (${f.precision}) should be greater than scale (${f.scale})`);
+      }
+    }
+    if (f.enum && f.type !== 'enum') warn('W004', where, 'has enum[] but type is not enum');
+    if (f.references) {
+      if (!entityIds.has(f.references.entity) && !entityIds.has(f.references.entity)) {
+        // forward reference is legal; checked again below
+      }
+      if (f.references.onDelete && !VALID_ONDELETE.has(f.references.onDelete)) {
+        err('E019', where, `unknown onDelete "${f.references.onDelete}"`);
+      }
+    }
+    if (f.maxLength !== undefined && f.minLength !== undefined && f.maxLength < f.minLength) {
+      err('E020', where, 'maxLength is smaller than minLength');
+    }
+  }
+
+  if (e.pk && fieldNames.size && !fieldNames.has(e.pk)) {
+    err('E021', `entities.${e.id}.pk`, `primary key "${e.pk}" is not among its fields`);
+  }
+  if (!e.invariants?.length) {
+    err('E022', `entities.${e.id}.invariants`,
+      'has no invariants - every entity needs at least one rule that must always hold');
+  } else {
+    const layers = new Set(e.invariants.map((i) => i.layer));
+    if (!layers.has('integration')) {
+      warn('W005', `entities.${e.id}.invariants`, 'no integration-layer invariant');
+    }
+    if (!layers.has('db')) {
+      warn('W006', `entities.${e.id}.invariants`, 'no db-layer invariant - is the rule enforced in the schema or only in code?');
+    }
+  }
+}
+
+// second pass for references (forward refs now resolvable)
+for (const e of entities) {
+  for (const f of e.fields ?? []) {
+    if (f.references && !entityIds.has(f.references.entity)) {
+      err('E023', `entities.${e.id}.fields.${f.name}`,
+        `references unknown entity "${f.references.entity}"`);
+    }
+  }
+}
+
+// ── api ─────────────────────────────────────────────────────────────────────
+const api = manifest.api ?? [];
+const endpointKeys = new Set();
+if (!api.length) warn('W007', 'api', 'no endpoints declared - integration and fuzz tests will be empty');
+
+for (const ep of api) {
+  const where = `api.${ep.method} ${ep.path}`;
+  if (!VALID_METHODS.has(ep.method)) err('E024', where, `unknown method "${ep.method}"`);
+  if (!ep.path?.startsWith('/')) err('E025', where, 'path must start with /');
+  const key = `${ep.method} ${ep.path}`;
+  if (endpointKeys.has(key)) err('E026', where, 'duplicate endpoint');
+  endpointKeys.add(key);
+  if (ep.entity && !entityIds.has(ep.entity)) {
+    err('E027', where, `references unknown entity "${ep.entity}"`);
+  }
+  for (const role of ep.roles ?? []) {
+    if (!roleIds.has(role)) err('E028', where, `references unknown role "${role}"`);
+  }
+  for (const f of ep.request ?? []) {
+    if (!VALID_TYPES.has(f.type)) err('E029', `${where} request.${f.name}`, `unknown type "${f.type}"`);
+  }
+  if (ep.method !== 'GET' && !ep.roles?.length && ep.auth !== 'none') {
+    warn('W009', where, 'mutating endpoint has no roles declared - who may call it?');
+  }
+}
+
+// ── web ─────────────────────────────────────────────────────────────────────
+const web = manifest.web ?? [];
+if (!web.length) warn('W010', 'web', 'no screens declared - e2e journeys will be empty');
+
+for (const r of web) {
+  const where = `web.${r.path}`;
+  if (!r.path?.startsWith('/')) err('E030', where, 'path must start with /');
+  if (!r.name) err('E031', where, 'name is required');
+  if (!r.roles?.length) err('E032', where, 'at least one role is required');
+  for (const role of r.roles ?? []) {
+    if (!roleIds.has(role)) err('E033', where, `references unknown role "${role}"`);
+  }
+  if (r.entity && !entityIds.has(r.entity)) {
+    err('E034', where, `references unknown entity "${r.entity}"`);
+  }
+  for (const f of r.forms ?? []) {
+    if (!f.submit) warn('W011', `${where}.forms.${f.name}`, 'no submit endpoint declared');
+    if (!f.expects) warn('W012', `${where}.forms.${f.name}`, 'no post-submit expectation declared');
+  }
+}
+
+// ── lifecycles ──────────────────────────────────────────────────────────────
+for (const lc of manifest.lifecycles ?? []) {
+  const where = `lifecycles.${lc.entity}`;
+  if (!entityIds.has(lc.entity)) { err('E035', where, 'unknown entity'); continue; }
+  if (!lc.states?.length) { err('E036', where, 'states[] is required'); continue; }
+  if (!lc.states.includes(lc.initial)) err('E037', where, `initial state "${lc.initial}" is not in states[]`);
+  for (const t of lc.transitions ?? []) {
+    if (!lc.states.includes(t.from)) err('E038', where, `transition from unknown state "${t.from}"`);
+    if (!lc.states.includes(t.to)) err('E039', where, `transition to unknown state "${t.to}"`);
+    if (!t.trigger) err('E040', where, 'a transition needs a trigger');
+    if (t.role && !roleIds.has(t.role)) err('E041', where, `transition references unknown role "${t.role}"`);
+  }
+}
+
+// ── invariants ──────────────────────────────────────────────────────────────
+const allInvariants = [
+  ...(manifest.invariants ?? []),
+  ...entities.flatMap((e) => e.invariants ?? []),
+];
+const invIds = new Set();
+for (const inv of allInvariants) {
+  const where = `invariants.${inv.id ?? '(no id)'}`;
+  if (!inv.id) err('E042', where, 'an invariant is missing an id');
+  else if (invIds.has(inv.id)) err('E043', where, 'duplicate invariant id');
+  else invIds.add(inv.id);
+  if (!inv.statement) err('E044', where, 'statement is required');
+  if (!VALID_LAYERS.has(inv.layer)) err('E045', where, `unknown layer "${inv.layer}"`);
+  if (!VALID_KINDS.has(inv.kind)) err('E046', where, `unknown kind "${inv.kind}"`);
+  if (!inv.how) warn('W013', where, 'no "how" - the agent will not know how to prove it');
+  if (inv.todo) notes.push(`${where}: ${inv.todo}`);
+}
+
+// ── open questions ──────────────────────────────────────────────────────────
+const questions = manifest.openQuestions ?? [];
+for (const q of questions) {
+  if (!q.question) err('E047', `openQuestions.${q.id ?? '?'}`, 'question text is required');
+  if (!q.blocks?.length) warn('W014', `openQuestions.${q.id ?? '?'}`, 'blocks[] is empty - what does this question hold up?');
+  if (q.todo) notes.push(`openQuestions.${q.id}: ${q.todo}`);
+}
+
+// ── coverage summary ────────────────────────────────────────────────────────
+let fieldCount = 0;
+let edgeCaseCount = 0;
+let moneyFields = 0;
+let sensitiveFields = 0;
+for (const e of entities) {
+  for (const f of e.fields ?? []) {
+    fieldCount++;
+    edgeCaseCount += EDGE_INPUT_COUNT[f.type] ?? 0;
+    if (f.type === 'decimal') moneyFields++;
+    if (f.sensitive) sensitiveFields++;
+  }
+}
+
+const layerCounts = { unit: 0, integration: 0, e2e: 0, db: 0 };
+for (const inv of allInvariants) {
+  if (layerCounts[inv.layer] !== undefined) layerCounts[inv.layer]++;
+}
+
+const entityCoverage = entities.map((e) => {
+  const own = (e.invariants ?? []).length;
+  return { id: e.id, own };
+});
+const uncovered = entityCoverage.filter((c) => c.own === 0).map((c) => c.id);
+
+// ── traceability matrix ─────────────────────────────────────────────────────
+if (matrixPath) {
+  let md;
+  try {
+    md = readFileSync(resolve(matrixPath), 'utf8');
+  } catch (e) {
+    err('E048', '--matrix', `cannot read ${matrixPath}: ${e.message.split('\n')[0]}`);
+  }
+  if (md) {
+    const rows = md
+      .split('\n')
+      .filter((l) => l.trim().startsWith('|'))
+      .map((l) => l.split('|').map((c) => c.trim()))
+      .filter((c) => c.length >= 5 && /^INV-/.test(c[1] ?? ''));
+
+    const covered = new Map();
+    for (const c of rows) {
+      const id = c[1];
+      const testIds = (c[4] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const status = (c[5] ?? '').toLowerCase();
+      covered.set(id, { testIds, status });
+    }
+
+    const missing = [];
+    const uncovered = [];
+    const VALID_STATUS = new Set(['covered', 'partial', 'uncovered', 'blocked']);
+    for (const inv of allInvariants) {
+      if (!inv.id) continue;
+      const row = covered.get(inv.id);
+      if (!row) missing.push(inv.id);
+      else if (!VALID_STATUS.has(row.status)) {
+        warn('W015', `matrix.${inv.id}`, `unknown status "${row.status}"`);
+      } else if (row.status === 'covered' && !row.testIds.length) {
+        err('E049', `matrix.${inv.id}`, 'status is "covered" but no test ids are listed');
+      } else if (row.status === 'uncovered') {
+        uncovered.push(inv.id);
+      }
+    }
+    for (const id of covered.keys()) {
+      if (!invIds.has(id)) err('E050', `matrix.${id}`, 'this invariant does not exist in the manifest');
+    }
+    if (missing.length) {
+      err('E051', 'matrix', `${missing.length} invariant(s) have no row: ${missing.join(', ')}`);
+    }
+    if (uncovered.length) {
+      err('E052', 'matrix', `${uncovered.length} invariant(s) still uncovered: ${uncovered.slice(0, 6).join(', ')}${uncovered.length > 6 ? ', ...' : ''}`);
+    }
+    notes.push(`matrix: ${covered.size} row(s), ${missing.length} without a row, ${uncovered.length} uncovered`);
+  }
+}
+
+// ── emit matrix skeleton ────────────────────────────────────────────────────
+if (flags.has('--emit-matrix')) {
+  const lines = [];
+  lines.push('# Traceability');
+  lines.push('');
+  lines.push('| Invariant id | Layer | Statement | Test ids | Status |');
+  lines.push('|---|---|---|---|---|');
+  const ordered = [
+    ...(manifest.invariants ?? []),
+    ...entities.flatMap((e) => e.invariants ?? []),
+  ].filter((i) => i.id);
+  for (const inv of ordered) {
+    const stmt = (inv.statement ?? '').replace(/\|/g, '\\|');
+    lines.push(`| ${inv.id} | ${inv.layer} | ${stmt} |  | uncovered |`);
+  }
+  lines.push('');
+  lines.push(`<!-- ${ordered.length} invariants. Fill the Test ids column as you write each test. -->`);
+  console.log(lines.join('\n'));
+  process.exit(0);
+}
+
+// ── report ──────────────────────────────────────────────────────────────────
+const out = [];
+out.push(`manifest-lint  ${file}`);
+out.push('');
+
+if (errors.length) {
+  out.push(`  ERRORS (${errors.length})`);
+  for (const e of errors) out.push(`    ${e.code}  ${e.where}\n           ${e.msg}`);
+  out.push('');
+}
+if (warnings.length) {
+  out.push(`  WARNINGS (${warnings.length})`);
+  for (const w of warnings) out.push(`    ${w.code}  ${w.where}\n           ${w.msg}`);
+  out.push('');
+}
+if (questions.length) {
+  out.push(`  OPEN QUESTIONS (${questions.length}) - these block test generation`);
+  for (const q of questions) {
+    out.push(`    ${q.id}  [${(q.blocks ?? []).join(', ')}]`);
+    out.push(`           ${q.question}`);
+  }
+  out.push('');
+}
+if (notes.length && !quiet) {
+  out.push(`  NOTES (${notes.length})`);
+  for (const n of notes) out.push(`    ${n}`);
+  out.push('');
+}
+
+out.push('  COVERAGE');
+out.push(`    entities      ${entities.length}`);
+out.push(`    fields        ${fieldCount}  (${edgeCaseCount} auto edge cases, ${moneyFields} decimal, ${sensitiveFields} sensitive)`);
+out.push(`    api           ${api.length}`);
+out.push(`    screens       ${web.length}`);
+out.push(`    lifecycles    ${(manifest.lifecycles ?? []).length}`);
+out.push(`    invariants    ${allInvariants.length}  (unit ${layerCounts.unit}, integration ${layerCounts.integration}, e2e ${layerCounts.e2e}, db ${layerCounts.db})`);
+if (uncovered.length) out.push(`    uncovered     ${uncovered.join(', ')}`);
+out.push('');
+
+console.log(out.join('\n'));
+
+// ── exit ────────────────────────────────────────────────────────────────────
+if (errors.length) {
+  console.log(`  FAIL  ${errors.length} error(s)${strict ? '' : ', warnings present'}`);
+  process.exit(1);
+}
+if (strict && (questions.length || warnings.length)) {
+  console.log(`  STRICT FAIL  ${questions.length} open question(s), ${warnings.length} warning(s)`);
+  process.exit(1);
+}
+console.log(`  PASS  ${questions.length} open question(s) remain - resolve them before generating tests`);
+process.exit(0);

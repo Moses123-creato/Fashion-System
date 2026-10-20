@@ -23,7 +23,7 @@ const progress = ref(100);
 const iconMap = {
   success: 'lucide:check',
   error: 'lucide:x',
-  warning: 'lucide:alert-triangle',
+  warning: 'lucide:triangle-alert',
   info: 'lucide:info',
 };
 

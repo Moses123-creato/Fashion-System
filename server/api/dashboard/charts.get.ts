@@ -1,24 +1,38 @@
-import { sql, eq, desc, gte } from 'drizzle-orm';
+import { sql, eq, and, desc, gte } from 'drizzle-orm';
 
-export default defineEventHandler(async () => {
+export default defineEventHandler(async (event) => {
   const db = useDB();
 
   const thirtyDaysAgo = new Date();
   thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
+  // Review period (spec 005 §7). Drives the "what was used" figures, which are a
+  // flow over time, unlike the valuation cards which are a snapshot.
+  const period = getQuery(event).period === '30d' || getQuery(event).period === 'quarter' ? getQuery(event).period : 'month';
+  const periodStart = new Date();
+  if (period === '30d') {
+    periodStart.setDate(periodStart.getDate() - 30);
+  } else if (period === 'quarter') {
+    periodStart.setMonth(periodStart.getMonth() - 3);
+  } else {
+    periodStart.setDate(1); // start of this calendar month
+  }
+  // createdAt is an integer column in `timestamp` mode, so Drizzle expects a Date
+  // and converts to unix seconds itself. Passing seconds here would break.
+
   const movementsByDay = await db
     .select({
-      date: sql<string>`date(${tables.stockMovements.createdAt} / 1000, 'unixepoch')`,
+      date: sql<string>`date(${tables.stockMovements.createdAt}, 'unixepoch')`,
       type: tables.stockMovements.type,
       totalQuantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity}))`,
     })
     .from(tables.stockMovements)
     .where(gte(tables.stockMovements.createdAt, thirtyDaysAgo))
     .groupBy(
-      sql`date(${tables.stockMovements.createdAt} / 1000, 'unixepoch')`,
+      sql`date(${tables.stockMovements.createdAt}, 'unixepoch')`,
       tables.stockMovements.type
     )
-    .orderBy(sql`date(${tables.stockMovements.createdAt} / 1000, 'unixepoch')`);
+    .orderBy(sql`date(${tables.stockMovements.createdAt}, 'unixepoch')`);
 
   const movementsChartData = processMovementsByDay(movementsByDay);
 
@@ -39,6 +53,46 @@ export default defineEventHandler(async () => {
       tables.products.categoryId,
       tables.categories.name,
       tables.categories.color
+    );
+
+  // What raw materials were CONSUMED in the review period. A stock-out of a raw
+  // material means it was used while sewing (spec 005, decision #5). Quantity is
+  // stored negative for 'out', so ABS is applied.
+  const materialUsage = await db
+    .select({
+      productId: tables.stockMovements.productId,
+      name: tables.products.name,
+      unit: tables.products.unit,
+      quantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity}))`,
+      value: sql<number>`SUM(ABS(${tables.stockMovements.quantity}) * COALESCE(${tables.stockMovements.unitCost}, 0))`,
+    })
+    .from(tables.stockMovements)
+    .innerJoin(tables.products, eq(tables.stockMovements.productId, tables.products.id))
+    .where(
+      and(
+        eq(tables.stockMovements.type, 'out'),
+        gte(tables.stockMovements.createdAt, periodStart),
+        eq(tables.products.productType, 'raw_material')
+      )
+    )
+    .groupBy(tables.stockMovements.productId, tables.products.name, tables.products.unit)
+    .orderBy(desc(sql`SUM(ABS(${tables.stockMovements.quantity}))`));
+
+  // Same period, finished goods only. This is the value of goods sold. It is kept
+  // separate so material consumption can never pollute the sales figure.
+  const periodSales = await db
+    .select({
+      quantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity}))`,
+      value: sql<number>`SUM(ABS(${tables.stockMovements.quantity}) * COALESCE(${tables.stockMovements.unitCost}, 0))`,
+    })
+    .from(tables.stockMovements)
+    .innerJoin(tables.products, eq(tables.stockMovements.productId, tables.products.id))
+    .where(
+      and(
+        eq(tables.stockMovements.type, 'out'),
+        gte(tables.stockMovements.createdAt, periodStart),
+        eq(tables.products.productType, 'finished_good')
+      )
     );
 
   const topProductsByValue = await db
@@ -89,6 +143,19 @@ export default defineEventHandler(async () => {
   return {
     movementsChart: movementsChartData,
     productsByCategory,
+    materialUsage,
+    period: {
+      key: period,
+      label:
+        period === 'month' ? 'This month' : period === '30d' ? 'Last 30 days' : 'Last 3 months',
+      start: periodStart.toISOString().slice(0, 10),
+    },
+    periodUsage: {
+      materialQuantity: materialUsage.reduce((sum, m) => sum + m.quantity, 0),
+      materialValue: Math.round(materialUsage.reduce((sum, m) => sum + m.value, 0)),
+      soldQuantity: periodSales[0]?.quantity ?? 0,
+      soldValue: Math.round(periodSales[0]?.value ?? 0),
+    },
     topProductsByValue,
     stockLevels: stockLevelsResult,
     movementsByType,

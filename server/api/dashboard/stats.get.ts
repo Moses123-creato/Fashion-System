@@ -24,28 +24,73 @@ export default defineEventHandler(async () => {
     .limit(5);
   const lowStockCount = lowStockProducts.length;
 
-  const stockValueResult = await db
+  // Valuation is split by product type (spec 005, decision #8). The client does
+  // not want raw materials and sellable garments summed together, so they are
+  // reported separately and `totalStockValue` is kept as their sum so existing
+  // consumers of this endpoint keep working.
+  const stockValueByType = await db
     .select({
+      productType: tables.products.productType,
       total: sql<number>`COALESCE(SUM(${tables.products.costPrice} * ${tables.products.stockQuantity}), 0)`,
     })
     .from(tables.products)
-    .where(eq(tables.products.isActive, true));
-  const totalStockValue =
-    Math.round((stockValueResult[0]?.total ?? 0) * 100) / 100;
+    .where(eq(tables.products.isActive, true))
+    .groupBy(tables.products.productType);
 
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const finishedStockValue = round2(
+    stockValueByType.find((r) => r.productType !== 'raw_material')?.total ?? 0
+  );
+  const rawMaterialStockValue = round2(
+    stockValueByType.find((r) => r.productType === 'raw_material')?.total ?? 0
+  );
+  const totalStockValue = round2(finishedStockValue + rawMaterialStockValue);
+
+  // Recent Stock Movements table (spec 004 §4). Category is needed for the chip
+  // and movement type for the pill; the extra relation is additive and leaves the
+  // existing Recent Activity list untouched.
   const recentMovements = await db.query.stockMovements.findMany({
-    limit: 5,
+    limit: 6,
     orderBy: [desc(tables.stockMovements.createdAt)],
     with: {
-      product: true,
+      product: { with: { category: true } },
     },
   });
 
+  // Inventory Health score (spec 004 §3.5). This is the ONLY metric computable
+  // from today's schema: how much of the catalogue is above its minimum level.
+  //
+  // The five sub-metrics in the design (sell-through, size coverage, stockout
+  // risk, supplier reliability, coverage) all require sales history that does not
+  // exist yet. They are returned as null so the UI renders honest placeholders
+  // rather than invented percentages.
+  const inventoryHealthScore =
+    totalProducts === 0 ? null : Math.round(100 * (1 - lowStockCount / totalProducts));
+  const inventoryHealthLabel =
+    inventoryHealthScore === null
+      ? 'No data yet'
+      : inventoryHealthScore >= 80
+        ? 'Good'
+        : inventoryHealthScore >= 50
+          ? 'Watch'
+          : 'At risk';
+
   return {
     totalProducts,
+    inventoryHealthScore,
+    inventoryHealthLabel,
+    inventoryHealthMetrics: {
+      stockCoverage: null,
+      sellThroughRate: null,
+      sizeRangeCoverage: null,
+      stockoutRisk: null,
+      supplierReliability: null,
+    },
     totalSuppliers,
     lowStockCount,
     totalStockValue,
+    finishedStockValue,
+    rawMaterialStockValue,
     lowStockProducts,
     recentMovements,
   };

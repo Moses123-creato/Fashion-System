@@ -72,7 +72,7 @@ async function handleSubmit() {
             class="p-3 rounded-md bg-rose-500/10 border border-rose-500/30"
           >
             <p class="text-sm text-red-600 flex items-center gap-2">
-              <Icon name="lucide:alert-circle" class="w-4 h-4" />
+              <Icon name="lucide:circle-alert" class="w-4 h-4" />
               {{ error }}
             </p>
           </div>
@@ -106,18 +106,6 @@ async function handleSubmit() {
           </UiButton>
         </form>
 
-        <div
-          v-if="config.public.demo"
-          class="mt-6 p-4 rounded-md bg-blue-500/10 border border-blue-500/30"
-        >
-          <p class="text-sm font-medium text-blue-800 mb-2">Demo credentials</p>
-          <p class="text-sm text-blue-700">
-            <span class="font-medium">Email:</span> demo@demo.com
-          </p>
-          <p class="text-sm text-blue-700">
-            <span class="font-medium">Password:</span> 12345678
-          </p>
-        </div>
       </div>
     </div>
   </div>

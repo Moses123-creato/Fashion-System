@@ -14,7 +14,18 @@
     "db:push": "for f in .data/hub/d1/export/*.sql; do echo \"Executing $f...\"; wrangler d1 execute zento_db --remote --file=\"$f\"; done",
     "db:export": "npx tsx scripts/export-db.ts",
     "db:sync": "npm run db:export && npm run db:push",
-    "deploy:cf": "nuxi build --preset=cloudflare-pages && wrangler pages deploy dist"
+    "deploy:cf": "nuxi build --preset=cloudflare-pages && wrangler pages deploy dist",
+    "test": "npm run test:unit && npm run test:integration && npm run test:db && npm run test:e2e",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:db": "vitest run tests/db",
+    "test:e2e": "playwright test",
+    "test:watch": "vitest",
+    "test:manifest": "manifest-lint testkit.manifest.ts --strict",
+    "test:openapi-sync": "tsx scripts/check-openapi-sync.ts",
+    "test:mutation": "stryker run",
+    "test:perf": "k6 run k6/smoke.js",
+    "test:schemathesis": "schemathesis run openapi.json --base-url http://localhost:3001"
   },
   "dependencies": {
     "@nuxt/fonts": "^0.12.1",
@@ -36,7 +47,16 @@
     "vue-router": "^4.6.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@iconify-json/lucide": "^1.2.77",
+    "@playwright/test": "^1.64.1",
+    "@stryker-mutator/core": "^10.0.0",
+    "big-list-of-naughty-strings": "^1.0.0",
+    "fast-check": "^4.10.2",
+    "msw": "^3.0.3",
+    "stryker": "^1.0.1",
+    "tsx": "^4.23.15",
+    "vitest": "^5.0.5",
     "wrangler": "^4.51.0"
   }
 }

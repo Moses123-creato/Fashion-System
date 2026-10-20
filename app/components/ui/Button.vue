@@ -49,7 +49,7 @@ const classes = computed(() => {
   >
     <Icon
       v-if="loading"
-      name="lucide:loader-2"
+      name="lucide:loader-circle"
       class="mr-2 h-4 w-4 animate-spin"
     />
     <slot />

@@ -18,6 +18,15 @@ interface NavChild {
   href: string;
   icon: string;
   adminOnly?: boolean;
+  /**
+   * Hides the entry from the nav.
+   *
+   * Used for screens that are built but have no data source yet — an empty
+   * screen showing zeros reads as "no sales", when the truth is "sales were
+   * never recorded". Re-enable when the backing table ships (see
+   * DATA-FLOW.md, phase B4).
+   */
+  hiddenUntilData?: boolean;
 }
 
 interface NavGroup {
@@ -38,6 +47,7 @@ const groups: NavGroup[] = [
     children: [
       { name: 'Products', href: '/products', icon: 'lucide:package' },
       { name: 'Categories', href: '/categories', icon: 'lucide:folder-tree' },
+      { name: 'Media', href: '/media', icon: 'lucide:images' },
     ],
   },
   {
@@ -48,7 +58,6 @@ const groups: NavGroup[] = [
       { name: 'Inventory', href: '/inventory', icon: 'lucide:boxes' },
       { name: 'Movements', href: '/movements', icon: 'lucide:arrow-left-right' },
       { name: 'Suppliers', href: '/suppliers', icon: 'lucide:truck' },
-      { name: 'Purchases', href: '/purchases', icon: 'lucide:shopping-cart' },
     ],
   },
   {
@@ -56,20 +65,17 @@ const groups: NavGroup[] = [
     label: 'Sales',
     icon: 'lucide:shopping-bag',
     children: [
-      { name: 'Orders', href: '/orders', icon: 'lucide:shopping-bag' },
-      { name: 'Customers', href: '/customers', icon: 'lucide:users' },
-      { name: 'Returns', href: '/returns', icon: 'lucide:rotate-ccw' },
+      { name: 'Orders', href: '/orders', icon: 'lucide:shopping-bag', hiddenUntilData: true },
+      { name: 'Customers', href: '/customers', icon: 'lucide:users', hiddenUntilData: true },
     ],
   },
   {
     key: 'analytics',
     label: 'Analytics',
-    icon: 'lucide:bar-chart-3',
-    children: [
-      { name: 'Sales', href: '/analytics/sales', icon: 'lucide:trending-up' },
-      { name: 'Inventory', href: '/analytics/inventory', icon: 'lucide:layers' },
-      { name: 'Products', href: '/analytics/products', icon: 'lucide:shirt' },
-    ],
+    icon: 'lucide:chart-column',
+    // One page with three tabs (Sales / Orders / Inventory) rather than three
+    // separate routes. Keeps the nav to a single Analytics entry.
+    children: [{ name: 'Analytics', href: '/analytics', icon: 'lucide:chart-column' }],
   },
   {
     key: 'system',
@@ -84,16 +90,10 @@ const groups: NavGroup[] = [
 
 // Pages with no route in the Nuxt app yet (next build phase). They render with
 // identical styling but do not navigate, so the client never hits a 404.
-const PENDING_ROUTES = [
-  '/inventory',
-  '/purchases',
-  '/orders',
-  '/customers',
-  '/returns',
-  '/analytics/sales',
-  '/analytics/inventory',
-  '/analytics/products',
-];
+// ⚠️ `/purchases` and `/returns` were removed entirely by client decision
+// (2026-10-13) — they had no route and no inbound links. Analytics is now a
+// single `/analytics` page with tabs, so the three sub-routes are gone too.
+const PENDING_ROUTES: string[] = [];
 
 const GROUPS_KEY = 'ella-sidebar-groups';
 const openGroups = ref<Record<string, boolean>>({});
@@ -150,7 +150,12 @@ const visibleGroups = computed(() =>
   groups
     .map((group) => ({
       ...group,
-      children: group.children.filter((c) => !c.adminOnly || isAdmin.value),
+      // `hiddenUntilData` entries are built but feed nothing yet. Showing them
+      // would look like real (empty) data rather than a missing feature.
+      children: group.children.filter(
+        (c) =>
+          !c.hiddenUntilData && (!c.adminOnly || isAdmin.value)
+      ),
     }))
     .filter((group) => group.children.length > 0)
 );
@@ -375,7 +380,7 @@ async function handleLogout() {
         class="flex items-center rounded-lg text-[13px] font-medium text-gray-600 transition-colors duration-150 hover:bg-white/[0.04] hover:text-white"
         :class="railCollapsed ? 'h-10 w-full justify-center' : 'gap-3 px-3 py-2'"
       >
-        <Icon name="lucide:circle-help" class="h-4 w-4 shrink-0 text-gray-500" />
+        <Icon name="lucide:circle-question-mark" class="h-4 w-4 shrink-0 text-gray-500" />
         <span v-if="!railCollapsed">Help &amp; Support</span>
       </a>
 

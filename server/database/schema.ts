@@ -3,6 +3,8 @@ import {
   text,
   integer,
   real,
+  blob,
+  index,
   foreignKey,
 } from 'drizzle-orm/sqlite-core';
 import { relations } from 'drizzle-orm';
@@ -110,6 +112,14 @@ export const products = sqliteTable('products', {
 
   unit: text('unit').default('unit'),
 
+  // Two-stage inventory (spec 005).
+  //   raw_material - components consumed in production. Stocked in and, via
+  //                  manual entry, stocked out. Never sold.
+  //   finished_good - sellable garments. Stocked in and out through sales.
+  // Existing rows default to 'finished_good' because everything stocked before
+  // this change was sellable.
+  productType: text('product_type').default('finished_good'),
+
   supplierId: text('supplier_id').references(() => suppliers.id),
 
   isActive: integer('is_active', { mode: 'boolean' }).default(true),
@@ -135,10 +145,12 @@ export const productsRelations = relations(products, ({ one, many }) => ({
     fields: [products.supplierId],
     references: [suppliers.id],
   }),
-  supplierPrices: many(supplierPrices),
-  stockMovements: many(stockMovements),
-  variants: many(productVariants),
-}));
+supplierPrices: many(supplierPrices),
+    stockMovements: many(stockMovements),
+    variants: many(productVariants),
+    // Soft-deleted rows are filtered out by the API, not the relation.
+    media: many(productMedia),
+  }));
 
 // ============================================================================
 // PRODUCT VARIANTS
@@ -190,6 +202,106 @@ export const productVariantsRelations = relations(
     stockMovements: many(stockMovements),
   })
 );
+
+// ============================================================================
+// PRODUCT MEDIA (spec: storefront-architecture-v2 §6)
+// ----------------------------------------------------------------------------
+// One row per uploaded photo or video. Stockflow stores the URL only — the bytes
+// live in Cloudflare R2, because Workers have no persistent disk.
+//
+// `visibility` is a safety boundary, not a preference:
+//   'public'  → may appear in the public catalogue API, shown to customers
+//   'private' → internal reference (label, fabric weave, zip type). Never public.
+// There is deliberately no path that promotes a private row to public.
+//
+// Deletion is always SOFT. `deletedAt` is set, the row is hidden, and the R2
+// object is purged by a delayed job. A photo can always be restored.
+// ============================================================================
+
+export const productMedia = sqliteTable(
+  'product_media',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    // Mirrors products.sku so media can be found without a join.
+    sku: text('sku').notNull(),
+
+    // 'image' | 'video'
+    kind: text('kind').notNull().default('image'),
+    // 'public' | 'private' — internal reference photos stay private.
+    visibility: text('visibility').notNull().default('public'),
+
+    // {clientSlug}/{sku}/{mediaId}.{ext}. Always unique so a "replace" is a NEW
+    // object rather than an overwrite. R2 has no versioning, so overwriting a key
+    // would destroy the previous file irrecoverably.
+    r2Key: text('r2_key').notNull(),
+    // Public URL. Null while the upload is still pending.
+    url: text('url'),
+
+    contentType: text('content_type'),
+    sizeBytes: integer('size_bytes'),
+    // Display order within the product. 0 is the primary image.
+    position: integer('position').notNull().default(0),
+    // 'pending' | 'ready' | 'failed'
+    status: text('status').notNull().default('pending'),
+
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+    // Set on delete. Retaining this is what makes Restore possible.
+    deletedAt: integer('deleted_at', { mode: 'timestamp' }),
+  },
+  (table) => [
+    index('idx_product_media_product').on(table.productId),
+    index('idx_product_media_sku').on(table.sku),
+    index('idx_product_media_r2_key').on(table.r2Key),
+  ]
+);
+
+export const productMediaRelations = relations(productMedia, ({ one }) => ({
+  product: one(products, {
+    fields: [productMedia.productId],
+    references: [products.id],
+  }),
+}));
+
+export type ProductMedia = typeof productMedia.$inferSelect;
+
+// ============================================================================
+// MEDIA BLOBS — the bytes behind a product_media row
+// ----------------------------------------------------------------------------
+// Why this table exists, and why it is temporary:
+//
+// `product_media` is metadata only. The actual file lives here for now so the
+// client can drag-and-drop a photo without any Cloudflare account.
+//
+// The end state is Cloudflare R2. This table is written so that swap is a
+// contained change: the storefront only ever requests
+// `/api/media/file/<mediaId>`, so moving the bytes from D1 to R2 changes one
+// endpoint's internals and nothing else.
+//
+// ⚠️ This is DEMO-GRADE STORAGE, not production. A database is not a file store.
+// D1 caps a single row around 2 MB and total DB size is limited, so this must be
+// replaced with R2 before real customers upload photos.
+//
+// Soft-deleted media keeps its bytes so Restore stays instant and lossless.
+// ============================================================================
+
+export const mediaBlobs = sqliteTable('media_blobs', {
+  // 1:1 with product_media. Deleting the media row cascades here.
+  mediaId: text('media_id')
+    .primaryKey()
+    .references(() => productMedia.id, { onDelete: 'cascade' }),
+  data: blob('data').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+    () => new Date()
+  ),
+});
+
+export type MediaBlob = typeof mediaBlobs.$inferSelect;
 
 // ============================================================================
 // SUPPLIER PRICES (Supplier pricing for a product)

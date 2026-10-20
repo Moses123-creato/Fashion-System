@@ -24,6 +24,50 @@ const form = reactive({
 const { data: products } = await useFetch('/api/products');
 const { data: suppliers } = await useFetch('/api/suppliers');
 
+const PURPOSES = [
+  {
+    value: 'sale' as const,
+    label: 'Sale',
+    hint: 'A finished garment was sold',
+    borderColor: 'border-rose-500/30',
+    bgColor: 'bg-rose-500/10',
+  },
+  {
+    value: 'usage' as const,
+    label: 'Usage — material consumed',
+    hint: 'Raw material used while sewing',
+    borderColor: 'border-amber-500/30',
+    bgColor: 'bg-amber-500/10',
+  },
+];
+
+// Two-stage stock (spec 005). Raw materials and finished goods both move IN, so
+// grouping here is display-only — it tells a worker whether they are recording a
+// supplier delivery or a production batch before they save.
+function typeOfProduct(p: { productType?: string | null }): 'raw_material' | 'finished_good' {
+  return p.productType === 'raw_material' ? 'raw_material' : 'finished_good';
+}
+
+const rawMaterials = computed(() =>
+  (products.value ?? []).filter((p) => typeOfProduct(p) === 'raw_material')
+);
+const finishedGoods = computed(() =>
+  (products.value ?? []).filter((p) => typeOfProduct(p) === 'finished_good')
+);
+
+// Stock Out purpose (spec 005, decision #5). Raw materials are never sold — they
+// leave stock when consumed during sewing, recorded manually by staff. Finished
+// goods leave stock when sold. Both must stay visible or usage is unrecordable.
+type Purpose = 'sale' | 'usage';
+const purpose = ref<Purpose>('sale');
+
+// Switching purpose must never leave a product that cannot be used for it.
+  watch(purpose, () => {
+    if (form.type !== 'out' || !form.productId) return;
+    const allowed = purpose.value === 'usage' ? rawMaterials.value : finishedGoods.value;
+    if (!allowed.some((p) => p.id === form.productId)) form.productId = '';
+  });
+
 // Filters
 const filters = reactive({
   search: '',
@@ -123,6 +167,7 @@ const movementTypes = [
 
 function openCreateModal() {
   resetForm();
+  purpose.value = 'sale';
   isModalOpen.value = true;
 }
 
@@ -391,14 +436,59 @@ function formatDate(date: Date | string) {
           >
           <select v-model="form.productId" class="input" required>
             <option value="">Select product</option>
-            <option
-              v-for="product in products"
-              :key="product.id"
-              :value="product.id"
+            <!-- Grouped by type so a worker always knows whether they are
+                 recording a supplier delivery or a production batch. For stock
+                 OUT the list narrows to the purpose chosen above. -->
+            <optgroup
+              v-if="form.type === 'out' && purpose === 'usage' && rawMaterials.length"
+              label="Raw Materials — consumed while sewing"
             >
-              {{ product.name }} ({{ product.stockQuantity }} in stock)
-            </option>
+              <option
+                v-for="product in rawMaterials"
+                :key="product.id"
+                :value="product.id"
+              >
+                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+              </option>
+            </optgroup>
+            <optgroup
+              v-if="form.type === 'out' && purpose === 'sale' && finishedGoods.length"
+              label="Finished Goods — sold to a customer"
+            >
+              <option
+                v-for="product in finishedGoods"
+                :key="product.id"
+                :value="product.id"
+              >
+                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+              </option>
+            </optgroup>
+            <optgroup v-if="form.type !== 'out' && rawMaterials.length" label="Raw Materials — supplier delivery">
+              <option
+                v-for="product in rawMaterials"
+                :key="product.id"
+                :value="product.id"
+              >
+                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+              </option>
+            </optgroup>
+            <optgroup v-if="form.type !== 'out' && finishedGoods.length" label="Finished Goods — production batch">
+              <option
+                v-for="product in finishedGoods"
+                :key="product.id"
+                :value="product.id"
+              >
+                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+              </option>
+            </optgroup>
           </select>
+          <p
+            v-if="rawMaterials.length && finishedGoods.length"
+            class="mt-1 text-xs text-gray-400"
+          >
+            Raw materials are received from suppliers. Finished goods are stocked in
+            once they are sewn.
+          </p>
         </div>
 
         <div>
@@ -425,6 +515,37 @@ function formatDate(date: Date | string) {
               <span class="text-xs font-medium">{{ type.label }}</span>
             </button>
           </div>
+        </div>
+
+        <!-- Purpose: only meaningful when reducing stock. 'Sale' finishes goods,
+             'Usage' records material consumed while sewing. -->
+        <div v-if="form.type === 'out'">
+          <label class="label">This stock out is a <span class="text-red-500">*</span></label>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              v-for="p in PURPOSES"
+              :key="p.value"
+              type="button"
+              class="flex flex-col items-start gap-1 rounded border p-3 text-left transition-all"
+              :class="
+                purpose === p.value
+                  ? p.borderColor + ' ' + p.bgColor
+                  : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
+              "
+              :aria-pressed="purpose === p.value"
+              @click="purpose = p.value"
+            >
+              <span class="text-xs font-medium text-gray-900">{{ p.label }}</span>
+              <span class="text-[11px] leading-snug text-gray-500">{{ p.hint }}</span>
+            </button>
+          </div>
+          <p class="mt-1.5 text-xs text-gray-400">
+            {{
+              purpose === 'usage'
+                ? 'Only raw materials appear below. Finished garments are not consumed.'
+                : 'Only finished goods appear below. Raw materials are never sold.'
+            }}
+          </p>
         </div>
 
         <div>
@@ -489,7 +610,7 @@ function formatDate(date: Date | string) {
         >
           <Icon
             v-if="isSubmitting"
-            name="lucide:loader-2"
+            name="lucide:loader-circle"
             class="h-3.5 w-3.5 animate-spin"
           />
           Record

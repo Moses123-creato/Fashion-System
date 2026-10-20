@@ -19,13 +19,19 @@ export interface DashboardWidget {
 
 const DEFAULT_WIDGETS: DashboardWidget[] = [
   { id: 'total-products', type: 'stat', title: 'Total Products', icon: 'lucide:shirt', accent: 'blue', href: '/products', visible: true, width: 1, height: 1, order: 0 },
-  { id: 'low-stock', type: 'stat', title: 'Low Stock', icon: 'lucide:alert-triangle', accent: 'amber', href: '/products?filter=low-stock', visible: true, width: 1, height: 1, order: 1 },
+  { id: 'low-stock', type: 'stat', title: 'Low Stock', icon: 'lucide:triangle-alert', accent: 'amber', href: '/products?filter=low-stock', visible: true, width: 1, height: 1, order: 1 },
   { id: 'active-suppliers', type: 'stat', title: 'Active Suppliers', icon: 'lucide:truck', accent: 'cyan', href: '/suppliers', visible: true, width: 1, height: 1, order: 2 },
-  { id: 'total-valuation', type: 'stat', title: 'Total Valuation', icon: 'lucide:wallet', accent: 'emerald', href: '/products', visible: true, width: 1, height: 1, order: 3 },
-  { id: 'stock-velocity', type: 'chart', title: 'Stock Velocity', icon: 'lucide:activity', accent: 'blue', href: '/movements', visible: true, width: 2, height: 2, order: 4 },
-  { id: 'category-split', type: 'chart', title: 'Category Split', icon: 'lucide:pie-chart', accent: 'violet', href: '/categories', visible: true, width: 1, height: 2, order: 5 },
-  { id: 'low-stock-alerts', type: 'list', title: 'Low Stock Alerts', icon: 'lucide:alert-circle', accent: 'amber', href: '/products?filter=low-stock', visible: true, width: 1, height: 2, order: 6 },
-  { id: 'recent-activity', type: 'list', title: 'Recent Activity', icon: 'lucide:history', accent: 'emerald', href: '/movements', visible: true, width: 1, height: 2, order: 7 },
+  { id: 'valuation-finished', type: 'stat', title: 'Finished Goods Value', icon: 'lucide:shirt', accent: 'emerald', href: '/products', visible: true, width: 1, height: 1, order: 3 },
+  { id: 'valuation-raw', type: 'stat', title: 'Materials Value', icon: 'lucide:scissors', accent: 'amber', href: '/products', visible: true, width: 1, height: 1, order: 4 },
+  { id: 'material-used', type: 'stat', title: 'Materials Used', icon: 'lucide:activity', accent: 'rose', href: '/movements', visible: true, width: 1, height: 1, order: 5 },
+  { id: 'sold-value', type: 'stat', title: 'Sold This Period', icon: 'lucide:badge-dollar-sign', accent: 'cyan', href: '/movements', visible: true, width: 1, height: 1, order: 6 },
+  { id: 'stock-velocity', type: 'chart', title: 'Stock Velocity', icon: 'lucide:activity', accent: 'blue', href: '/movements', visible: true, width: 4, height: 2, order: 7 },
+  { id: 'category-split', type: 'chart', title: 'Category Split', icon: 'lucide:pie-chart', accent: 'violet', href: '/categories', visible: true, width: 2, height: 2, order: 9 },
+  { id: 'inventory-health', type: 'gauge', title: 'Inventory Health', icon: 'lucide:heart-pulse', accent: 'cyan', href: '/products', visible: true, width: 4, height: 2, order: 8 },
+  { id: 'recent-movements-table', type: 'table', title: 'Recent Stock Movements', icon: 'lucide:arrow-left-right', accent: 'blue', href: '/movements', visible: true, width: 4, height: 2, order: 12 },
+  { id: 'material-used-detail', type: 'list', title: 'Materials Used', icon: 'lucide:scissors', accent: 'amber', href: '/movements', visible: true, width: 1, height: 2, order: 10 },
+  { id: 'low-stock-alerts', type: 'list', title: 'Low Stock Alerts', icon: 'lucide:circle-alert', accent: 'amber', href: '/products?filter=low-stock', visible: true, width: 1, height: 2, order: 11 },
+  { id: 'recent-activity', type: 'list', title: 'Recent Activity', icon: 'lucide:history', accent: 'emerald', href: '/movements', visible: true, width: 1, height: 2, order: 13 },
 ];
 
 const STORAGE_KEY = 'openstock-dashboard-widgets';

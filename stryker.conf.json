@@ -1,0 +1,50 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "npm",
+  "reporters": ["html", "clear-text", "progress"],
+  "mutate": [
+    "app/utils/format.ts",
+    "app/utils/validation.ts",
+    "server/utils/numbers.ts"
+  ],
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "checkers": ["typescript"],
+  "tsconfigFile": "tsconfig.json",
+  "mutator": {
+    "excludedMutations": [
+      "ArithmeticOperator",
+      "BooleanLiteral",
+      "StringLiteral",
+      "BlockStatement",
+      "ConditionalExpression"
+    ]
+  },
+  "timeoutMS": 20000,
+  "timeoutFactor": 2,
+  "concurrency": 2,
+  "htmlReporter": {
+    "fileName": "reports/mutation/index.html"
+  },
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "clearTextReporter": {
+    "allowColor": true,
+    "maxTestsToLog": 5,
+    "logTests": true,
+    "reportTests": true
+  },
+  "disableTypeChecks": false,
+  "disableBail": false,
+  "ignorePatterns": [
+    "*.spec.ts",
+    "*.test.ts",
+    "tests/**",
+    "node_modules/**",
+    "dist/**",
+    ".data/**",
+    ".output/**",
+    "Test/**"
+  ]
+}

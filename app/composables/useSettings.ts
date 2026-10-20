@@ -62,6 +62,8 @@ export const useSettings = () => {
 
   const currencySymbol = computed(() => {
     switch (settings.value?.currency) {
+      case 'NGN':
+        return '₦';
       case 'EUR':
         return '€';
       case 'USD':
@@ -69,12 +71,14 @@ export const useSettings = () => {
       case 'GBP':
         return '£';
       default:
-        return '€';
+        return '₦';
     }
   });
 
   const currencyIcon = computed(() => {
     switch (settings.value?.currency) {
+      case 'NGN':
+        return 'lucide:banknote';
       case 'EUR':
         return 'lucide:euro';
       case 'USD':
@@ -82,7 +86,7 @@ export const useSettings = () => {
       case 'GBP':
         return 'lucide:pound-sterling';
       default:
-        return 'lucide:euro';
+        return 'lucide:banknote';
     }
   });
 

@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { requireInt, ValidationError, coerceNumber } from '~~/server/utils/numbers';
 
 export default defineEventHandler(async (event) => {
   const db = useDB();
@@ -16,13 +17,27 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, message: 'Product not found' });
   }
 
-  const currentStock = product.stockQuantity ?? 0;
-  let quantity = body.quantity;
+  // ⚠️ Validated BEFORE any arithmetic. `currentStock + quantity` with a string
+  // quantity performs JavaScript string concatenation — `39 + ''` is `"39"`,
+  // which SQLite stores as TEXT in an INTEGER column and poisons the ledger.
+  let quantity: number;
+  try {
+    quantity = requireInt(body.quantity, 'Quantity', { max: 1_000_000 });
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      throw createError({ statusCode: 400, message: error.message });
+    }
+    throw error;
+  }
+
+  if (quantity === 0) {
+    throw createError({ statusCode: 400, message: 'Quantity cannot be zero' });
+  }
+
+  const currentStock = coerceNumber(product.stockQuantity, 0);
 
   if (body.type === 'out') {
     quantity = -Math.abs(quantity);
-  } else if (body.type === 'adjustment') {
-    quantity = body.quantity;
   }
 
   const newStock = currentStock + quantity;

@@ -368,3 +368,318 @@ Not yet applied. Options, cheapest first:
 
 Content is usable and nothing overflows — this is spacing polish, not a break.
 Visible in `resp-390-mobile-closed.png`. Worth fixing before client review.
+---
+
+# 008 — Movement Page Failed To Compile (Missing `function` Keyword)
+
+**Area:** Stock Structure — Step 4
+**Severity:** High — whole `/movements` route returned 500
+**Status:** RESOLVED
+
+## Error
+
+`GET /movements` returned `500` immediately after the Stock In grouping change.
+
+## Debug
+
+The dev server surfaced the exact fault:
+
+```
+code: 'VITE_ERROR',
+stack: 'SyntaxError: [vue/compiler-sfc] Did not expect a type annotation here. (30:15)'
+```
+
+The helper had been written as a bare typed signature with no declaration keyword:
+
+```ts
+typeOfProduct(p: { productType?: string | null }): 'raw_material' | 'finished_good' {
+```
+
+A type annotation can only follow a declaration. Without `function`, the Vue SFC
+compiler stopped at the colon.
+
+## Solution
+
+```ts
+function typeOfProduct(p: { productType?: string | null }): 'raw_material' | 'finished_good' {
+```
+
+## Prevention
+
+⚠️ When a route returns `500` straight after an edit, **read the `VITE_ERROR` stack in
+the dev log first** — it names the file and line. This is a class of error that never
+appears in normal operation; it is always a syntax slip in the edit just made.
+
+**Note:** `500` from a `.vue` route almost always means compile failure, not a runtime
+or database problem. A runtime fault produces a stack trace in the response body
+instead.
+
+## State Now
+
+```
+/movements -> 200
+All 6 pages -> 200
+```
+
+Grouped dropdown verified against live data:
+
+```
+Raw Materials optgroup  -> ['Lining', 'Zipper']
+Finished Goods optgroup -> ['Ankara Wrap Maxi']
+```
+
+⚠️ The dropdown sits inside `UiModal`, so it renders only when the dialog opens. It is
+absent from SSR output by design — that is expected, not a missing feature.
+
+---
+
+# 009 — Overview 500: Duplicate `</div>` And Value On `v-else`
+
+**Area:** Dashboard / Category Split Card
+**Severity:** High — every page returned 500
+**Status:** RESOLVED
+
+## Error
+
+While adding product-type colours and icons to the Overview, **every route** began
+returning `500`:
+
+```
+/ /products /movements /categories /suppliers /settings  ->  500
+Error parsing JavaScript expression: Unexpected token, expected "," (1:8)
+```
+
+## Debug
+
+The reported position `(1:8)` was useless because the real fault was a structural
+mismatch elsewhere in the file. Three compounding mistakes:
+
+**1. Duplicate closing tag.** My replacement block for the category-split wrapper ended
+with an extra `</div>`, unbalancing the whole template:
+
+```html
+            </div>
+          </div>
+          </div>      <!-- extra — introduced by the edit -->
+```
+
+**2. Value on `v-else`.** The replacement produced:
+
+```html
+<div v-else="h-full flex flex-col …">
+```
+
+`v-else` takes **no expression**. Vue parses the quoted value as JavaScript, hence
+`Unexpected token, expected ","` at column 8 of `h-full flex…`. Correct form:
+
+```html
+<div v-else class="h-full flex flex-col …">
+```
+
+**3. Misleading fix attempt.** Rewriting a multi-line ternary in `:name` into a helper
+changed nothing, because the ternary was valid. The error was upstream.
+
+## How It Was Isolated
+
+Stashing only `app/pages/index.vue` restored `200` immediately, confirming the fault was
+in that file rather than the chart component or the API. `git diff` then showed both
+structural mistakes directly.
+
+## Solution
+
+- Removed the duplicate `</div>`
+- Changed `v-else="…"` to `v-else class="…"`
+- Moved the ternary into `movementAccent()`, which also removed repeated calls in the
+  template
+
+## Prevention
+
+⚠️ When a template returns `500` with a parse error, **the reported line is often not
+the real fault.** The compiler fails at the first token it cannot interpret, which may be
+several lines after the structural mistake.
+
+Check in this order:
+1. `git stash push <file>` — does the route recover? That names the file.
+2. `git diff <file>` — look for an extra or missing closing tag.
+3. Confirm `v-if` / `v-else-if` / `v-else` carry **no value** unless they are `v-if` or
+   `v-else-if`.
+
+## State Now
+
+```
+/  /products  /movements  /categories  /suppliers  /settings  ->  all 200
+```
+
+---
+
+# 010 — `/media` page: invisible text, invisible icons, dead-end empty state
+
+**Date:** 2026-10-12
+**Route:** `/media` (new)
+**State:** Fixed
+
+## Error
+
+Four separate defects, each of which looked like "the page renders fine":
+
+1. **Product names were invisible.** `Toss neck Design` sat on a white card and could
+   not be read.
+2. **Video tiles would have been invisible.** Dark tile + white play icon.
+3. **The "Main" badge was invisible.** White chip, white text.
+4. **"Delete forever" was invisible.** Button collapsed to 8×8 px.
+
+## Debug
+
+⚠️ **Root cause for 1–3: the Tailwind gray ramp in this repo is INVERTED.**
+
+`tailwind.config.ts` remaps `gray` so every page is dark without logic changes:
+
+| Token | Value | Actually means |
+|---|---|---|
+| `gray-50` | `#0E0E0E` | page background |
+| `gray-200` | `#1F1E1E` | hairline border |
+| `gray-500` | `#8E8C8C` | muted text |
+| `gray-900` | `#FFFFFF` | **primary text** |
+
+`white` is deliberately NOT remapped — the config says
+*"Cards use the `surface` token (#111111), NOT `bg-white`."*
+
+So `bg-white` (= real white) + `text-gray-900` (= white) = **white on white**.
+`bg-gray-900` is also white, which is why the video tile and Main badge vanished.
+
+I had copied `bg-white` from the older light-mode pages. That is the trap: the
+convention still looks correct in code review and is wrong at runtime.
+
+Diagnosed with `getComputedStyle`, not by eye — the screenshot only showed
+"blank space", not the cause.
+
+⚠️ **Root cause for 4: invalid Lucide icon name.** `lucide:trash-x` does not exist in
+the installed collection (only `trash` and `trash-2`). Nuxt Icon renders nothing for
+an unknown name, so the button had padding but no icon.
+
+`lucide:loader-2` was also invalid — renamed to `loader-circle` in Lucide v4.
+
+## Solution
+
+- Replaced all 5 `bg-white` uses with the `bg-surface` card token.
+- Video tile → `bg-gray-100`. Main badge → `bg-gray-50/90` + `text-gray-900`.
+- Inner dividers → `border-gray-200` (`gray-100` is invisible against a `#111111` card).
+- `trash-x` → `flame`; `loader-2` → `loader-circle`.
+- Added a script check comparing every `lucide:*` name against
+  `node_modules/@iconify-json/lucide/icons.json`.
+
+## Prevention
+
+- **Never use `bg-white` for a card.** Use `bg-surface` / `bg-gray-50`.
+- **Never use `bg-gray-900`.** In this ramp it is white.
+- Run the icon-name audit before finishing any page that adds icons.
+
+## State Now
+
+```
+/media -> 200, 0 console errors
+Storefront / Internal / Trash tabs all verified
+```
+
+---
+
+# 011 — Pre-existing: 17 files reference Lucide icons that do not exist
+
+**Date:** 2026-10-12
+**State:** ✅ RESOLVED — 30 renames applied and verified
+
+## Error
+
+Auditing icon names surfaced repo-wide Lucide v3 → v4 renames. Each renders as an
+invisible blank gap where the icon should be.
+
+| Invalid name | Correct name |
+|---|---|
+| `loader-2` | `loader-circle` |
+| `alert-circle` | `circle-alert` |
+| `alert-triangle` | `triangle-alert` |
+| `check-circle` | `circle-check` |
+| `bar-chart-2` | `chart-column` |
+| `code-2` | `code-xml` |
+| `home` | `house` |
+| `circle-help` | `circle-question-mark` |
+| `columns` / `rows` | `columns-3` / `rows-3` |
+
+## Affected files (16)
+
+`AppHeader.vue`, `AppSidebar.vue`, `PriceEvolutionChart.vue`, `ui/Button.vue`,
+`ui/DataTable.vue`, `ui/Toast.vue`, `auth/login.vue`, `auth/setup.vue`,
+`categories/index.vue`, `pages/index.vue`, `movements/index.vue`,
+`products/[id].vue`, `products/index.vue`, `settings/index.vue`,
+`suppliers/index.vue`
+
+## Note
+
+⚠️ `ui/Button.vue` and `ui/DataTable.vue` are shared components — the invisible
+`loader-2` spinner appears on **every page** during load. Highest-value single fix.
+
+Not changed here: this is pre-existing and unrelated to `/media`. Recommend a
+dedicated pass, verified visually rather than by name substitution alone.
+
+## Reproduction
+
+```bash
+python3 - <<'PY'
+import json, re, pathlib
+icons = json.load(open('node_modules/@iconify-json/lucide/icons.json'))['icons']
+for p in pathlib.Path('app').rglob('*.vue'):
+    for n in sorted(set(re.findall(r'lucide:([a-z0-9-]+)', p.read_text(errors='ignore')))):
+        if n not in icons: print(f"  {p}: {n}")
+PY
+```
+
+## Resolution
+
+⚠️ **The first audit was wrong.** It only scanned `*.vue`, so it missed
+`app/composables/useDashboardWidgets.ts` and `useSettings.ts`. Widening the scan to
+`.vue/.ts/.js` surfaced **2 more broken files** (`monitor-heart`,
+`badge-naira-sign`) that the `.vue`-only pass reported as clean.
+
+Always audit every file type that can hold an icon name, not just `.vue`.
+
+| Old name | New name | Reason |
+|---|---|---|
+| `loader-2` | `loader-circle` | renamed in Lucide v4 |
+| `alert-circle` | `circle-alert` | renamed in Lucide v4 |
+| `alert-triangle` | `triangle-alert` | renamed in Lucide v4 |
+| `check-circle` | `circle-check` | renamed in Lucide v4 |
+| `bar-chart-2` | `chart-column` | renamed in Lucide v4 |
+| `circle-help` | `circle-question-mark` | renamed in Lucide v4 |
+| `home` | `house` | renamed in Lucide v4 |
+| `code-2` | `code-xml` | renamed in Lucide v4 |
+| `columns` / `rows` | `columns-3` / `rows-3` | renamed in Lucide v4 |
+| `monitor-heart` | `heart-pulse` | no such glyph |
+| `badge-naira-sign` | `banknote` | **Lucide has no Naira glyph at all** |
+
+⚠️ `badge-naira` was tried first and does **not** exist either — Lucide ships
+dollar / euro / yen / rupee badges but no Naira. `banknote` is currency-neutral
+and correct for both the NGN case and the default fallback.
+
+**Result:** 30 renames across 17 files. `180` distinct icon names now resolve.
+Verified in the browser: `58/58` icon spans carry a real `mask-image`; the single
+zero-width one is the mobile hamburger, correctly `hidden` at desktop width.
+0 console errors.
+
+## Verification gotcha
+
+⚠️ Checking for `svg` children gives **false positives** — `@nuxt/icon` here runs
+in CSS mode and paints icons with `mask-image`, not inline SVG. Every icon looks
+"empty" to an SVG-based check. Test `getComputedStyle(el).maskImage` instead.
+
+## Reproduction (now passes)
+
+```bash
+python3 - <<'PY'
+import json, re, pathlib
+icons = json.load(open('node_modules/@iconify-json/lucide/icons.json'))['icons']
+for p in pathlib.Path('app').rglob('*'):
+    if p.suffix not in {'.vue','.ts','.js','.tsx','.jsx'}: continue
+    for n in sorted(set(re.findall(r'lucide:([a-z0-9-]+)', p.read_text(errors='ignore')))):
+        if n not in icons: print(f"  {p}: {n}")
+PY
+```

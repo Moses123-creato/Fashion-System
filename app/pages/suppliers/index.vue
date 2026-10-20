@@ -138,7 +138,7 @@ const activeSuppliers = computed(
       <div
         class="flex items-center gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5"
       >
-        <Icon name="lucide:check-circle" class="h-3.5 w-3.5 text-emerald-400" />
+        <Icon name="lucide:circle-check" class="h-3.5 w-3.5 text-emerald-400" />
         <span class="text-xs">
           <span class="font-medium font-mono text-emerald-400">{{
             activeSuppliers
@@ -353,7 +353,7 @@ const activeSuppliers = computed(
         >
           <Icon
             v-if="isSubmitting"
-            name="lucide:loader-2"
+            name="lucide:loader-circle"
             class="h-3.5 w-3.5 animate-spin"
           />
           {{ editingSupplier ? 'Update' : 'Add' }}

@@ -27,6 +27,30 @@ const isModalOpen = ref(false);
 const editingProduct = ref<Product | null>(null);
 const isSubmitting = ref(false);
 
+// Type filter (spec 005). Client-side only — productType is already returned by
+// the API, so no request changes.
+const typeFilter = ref<'all' | 'raw_material' | 'finished_good'>('all');
+
+const TYPE_FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'raw_material', label: 'Raw Materials' },
+  { value: 'finished_good', label: 'Finished Goods' },
+] as const;
+
+function productTypeOf(p: { productType?: string | null }): 'raw_material' | 'finished_good' {
+  return p.productType === 'raw_material' ? 'raw_material' : 'finished_good';
+}
+
+const visibleProducts = computed(() => {
+  const all = products.value ?? [];
+  if (typeFilter.value === 'all') return all;
+  return all.filter((p) => productTypeOf(p) === typeFilter.value);
+});
+
+function countByType(type: 'raw_material' | 'finished_good'): number {
+  return (products.value ?? []).filter((p) => productTypeOf(p) === type).length;
+}
+
 const expandedProducts = ref<Set<string>>(new Set());
 
 function toggleProduct(productId: string) {
@@ -60,32 +84,78 @@ interface ProductVariant {
   stockMin: number | null;
 }
 
+// Two-stage stock (spec 005). Raw materials are components consumed in
+// production; finished goods are sellable garments. Colours belong on variants,
+// not sub-categories.
+const PRODUCT_TYPES = [
+  { value: 'finished_good', label: 'Finished Good', hint: 'Sellable garment' },
+  { value: 'raw_material', label: 'Raw Material', hint: 'Used to make garments' },
+] as const;
+
+// Units per type. Garments are counted; materials are bought in lengths,
+// bundles and packs. Bundles have no known piece count, so the field below is
+// optional by design.
+const UNITS_BY_TYPE: Record<string, string[]> = {
+  finished_good: ['pieces', 'dozens'],
+  raw_material: ['pieces', 'yards', 'metres', 'bundles', 'packs', 'dozens'],
+};
+
+const availableUnits = computed(() => UNITS_BY_TYPE[form.productType] ?? UNITS_BY_TYPE.finished_good);
+
+/** Pieces per bundle, kept in `options` JSON. Optional — staff may not know. */
+const piecesPerBundle = computed({
+  get: () => {
+    const found = form.options.find((o) => o.name === '__piecesPerBundle');
+    return found?.values?.[0] ?? '';
+  },
+  set: (value: string) => {
+    const idx = form.options.findIndex((o) => o.name === '__piecesPerBundle');
+    if (!value) {
+      if (idx > -1) form.options.splice(idx, 1);
+      return;
+    }
+    if (idx > -1) form.options[idx].values = [value];
+    else form.options.push({ name: '__piecesPerBundle', valuesInput: value, values: [value] });
+  },
+});
+
 const form = reactive({
   name: '',
   sku: '',
   barcode: '',
   description: '',
   categoryId: '',
+  productType: 'finished_good' as 'finished_good' | 'raw_material',
   costPrice: 0,
   marginPercent: 30,
   sellingPrice: 0,
   taxId: '',
   stockQuantity: 0,
   stockMin: 0,
-  unit: 'unit',
+  unit: 'pieces',
   supplierId: '',
   options: [] as VariantOption[],
   variants: [] as ProductVariant[],
 });
+
+// Switching type must not leave an invalid unit behind.
+watch(
+  () => form.productType,
+  () => {
+    if (!availableUnits.value.includes(form.unit)) {
+      form.unit = availableUnits.value[0];
+    }
+  }
+);
 
 const { data: categories } = await useFetch<Category[]>('/api/categories');
 const { data: suppliers } = await useFetch<Supplier[]>('/api/suppliers');
 const { data: taxes } = await useFetch<Tax[]>('/api/taxes');
 
 watch([() => form.costPrice, () => form.marginPercent], ([cost, margin]) => {
-  if (cost != null && margin != null) {
-    form.sellingPrice = Number((cost * (1 + margin / 100)).toFixed(2));
-  }
+  // Leave the field alone when either input is unusable, rather than writing 0.
+  const computed = priceFromMargin(cost, margin);
+  if (computed !== null) form.sellingPrice = computed;
 });
 
 function openCreateModal() {
@@ -111,7 +181,8 @@ function openEditModal(product: Product & { variants?: ProductVariant[] }) {
     taxId: product.taxId || '',
     stockQuantity: product.stockQuantity || 0,
     stockMin: product.stockMin || 0,
-    unit: product.unit || 'unit',
+    unit: product.unit || 'pieces',
+    productType: (product.productType || 'finished_good') as 'finished_good' | 'raw_material',
     supplierId: product.supplierId || '',
   });
 
@@ -159,7 +230,8 @@ function resetForm() {
     taxId: '',
     stockQuantity: 0,
     stockMin: 0,
-    unit: 'unit',
+    unit: 'pieces',
+    productType: 'finished_good' as 'finished_good' | 'raw_material',
     supplierId: '',
     options: [],
     variants: [],
@@ -197,7 +269,7 @@ function generateVariants() {
 
   form.options.forEach((opt) => {
     const name = opt.name.trim();
-    if (!name) return;
+    if (!name || name === '__piecesPerBundle') return;
 
     if (!groupedOptions.has(name)) {
       groupedOptions.set(name, new Set());
@@ -219,6 +291,10 @@ function generateVariants() {
   if (newOptions.length > 0) {
     form.options = newOptions;
   }
+
+  // `__piecesPerBundle` is stock metadata, not a customer-facing variant axis.
+  // It must never render as a Size or Colour selector.
+  form.options = form.options.filter((o) => o.name !== '__piecesPerBundle');
 
   const optionValues = form.options.map((opt) => opt.values);
   if (optionValues.some((vals) => vals.length === 0)) {
@@ -253,8 +329,10 @@ function generateVariants() {
 }
 
 async function saveProduct() {
-  if (!form.name.trim()) {
-    toast.error('Validation error', 'Product name is required');
+  // Report every problem at once, so the user fixes one round not five.
+  const errors = validateProductForm(form);
+  if (errors.length > 0) {
+    toast.error('Check the details', summariseErrors(errors));
     return;
   }
 
@@ -288,9 +366,14 @@ async function saveProduct() {
 
     isModalOpen.value = false;
     refresh();
-  } catch (error) {
+  } catch (error: any) {
     console.error(error);
-    toast.error('Error', 'Failed to save product.');
+    // Show the server's own message — it names the offending field. Swallowing
+    // it with "Failed to save" left the client guessing.
+    toast.error(
+      'Could not save',
+      error?.data?.message || 'Something went wrong. Please try again.'
+    );
   } finally {
     isSubmitting.value = false;
   }
@@ -390,15 +473,14 @@ const variantForm = reactive({
   supplierId: '',
 });
 
-// Calculate selling price for variant
-watch(
-  [() => variantForm.costPrice, () => variantForm.marginPercent],
-  ([cost, margin]) => {
-    if (cost != null && margin != null) {
-      variantForm.price = Number((cost * (1 + margin / 100)).toFixed(2));
+// Calculate selling price for variant — same helper as the product form.
+  watch(
+    [() => variantForm.costPrice, () => variantForm.marginPercent],
+    ([cost, margin]) => {
+      const computed = priceFromMargin(cost, margin);
+      if (computed !== null) variantForm.price = computed;
     }
-  }
-);
+  );
 
 function openVariantModal(
   variant: ProductVariant,
@@ -472,6 +554,37 @@ function getSupplierName(supplierId: string | null | undefined) {
       </UiButton>
     </div>
 
+    <!-- Type filter (spec 005) -->
+    <div v-if="(products?.length ?? 0) > 0" class="flex flex-wrap items-center gap-2">
+      <button
+        v-for="f in TYPE_FILTERS"
+        :key="f.value"
+        type="button"
+        class="inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors"
+        :class="
+          typeFilter === f.value
+            ? 'border-primary-500 bg-primary-500/10 text-primary-700'
+            : 'border-gray-200 text-gray-600 hover:border-gray-300 hover:text-gray-900'
+        "
+        :aria-pressed="typeFilter === f.value"
+        @click="typeFilter = f.value"
+      >
+        {{ f.label }}
+        <span
+          class="rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular"
+          :class="
+            typeFilter === f.value ? 'bg-primary-500/20 text-primary-700' : 'bg-gray-100 text-gray-500'
+          "
+        >
+          {{
+            f.value === 'all'
+              ? products?.length ?? 0
+              : countByType(f.value as 'raw_material' | 'finished_good')
+          }}
+        </span>
+      </button>
+    </div>
+
     <!-- Custom Accordion Table -->
     <div
       class="w-full overflow-hidden rounded-lg border border-gray-200 bg-surface shadow-sm ring-1 ring-gray-900/5"
@@ -525,7 +638,7 @@ function getSupplierName(supplierId: string | null | undefined) {
               <td colspan="8" class="h-32 text-center">
                 <div class="flex flex-col items-center justify-center gap-3">
                   <Icon
-                    name="lucide:loader-2"
+                    name="lucide:loader-circle"
                     class="h-5 w-5 animate-spin text-gray-900"
                   />
                   <span class="text-xs font-medium text-gray-500 animate-pulse"
@@ -558,7 +671,7 @@ function getSupplierName(supplierId: string | null | undefined) {
             </tr>
 
             <!-- Product Rows -->
-            <template v-else v-for="(item, index) in products" :key="item.id">
+            <template v-else v-for="(item, index) in visibleProducts" :key="item.id">
               <!-- Main Product Row -->
               <tr
                 class="group transition-colors duration-150 ease-in-out hover:bg-gray-50"
@@ -662,14 +775,14 @@ function getSupplierName(supplierId: string | null | undefined) {
                 <!-- Cost Price -->
                 <td class="h-10 px-4 py-2 text-right">
                   <span class="font-mono text-xs text-gray-500"
-                    >{{ item.costPrice?.toFixed(2) }} {{ currencySymbol }}</span
+                    >{{ formatDecimal(item.costPrice) }} {{ currencySymbol }}</span
                   >
                 </td>
 
                 <!-- Selling Price -->
                 <td class="h-10 px-4 py-2 text-right">
                   <span class="font-mono text-sm font-semibold text-gray-900"
-                    >{{ item.sellingPrice?.toFixed(2) }}
+                    >{{ formatDecimal(item.sellingPrice) }}
                     {{ currencySymbol }}</span
                   >
                 </td>
@@ -780,7 +893,7 @@ function getSupplierName(supplierId: string | null | undefined) {
                           <!-- Variant Cost -->
                           <td class="h-9 px-4 py-2 text-right">
                             <span class="font-mono text-xs text-gray-500"
-                              >{{ variant.costPrice?.toFixed(2) }}
+                              >{{ formatDecimal(variant.costPrice) }}
                               {{ currencySymbol }}</span
                             >
                           </td>
@@ -788,7 +901,7 @@ function getSupplierName(supplierId: string | null | undefined) {
                           <!-- Variant Price -->
                           <td class="h-9 px-4 py-2 text-right">
                             <span class="font-mono text-sm text-gray-700"
-                              >{{ variant.price?.toFixed(2) }}
+                              >{{ formatDecimal(variant.price) }}
                               {{ currencySymbol }}</span
                             >
                           </td>
@@ -1022,6 +1135,50 @@ function getSupplierName(supplierId: string | null | undefined) {
               />
             </div>
 
+            <!-- Product type drives stock-in/stock-out behaviour and which units
+                 are offered, so it sits first in the form (spec 005). -->
+            <div class="col-span-12">
+              <label class="block text-sm font-medium text-gray-700 mb-1.5"
+                >Product Type</label
+              >
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label
+                  v-for="t in PRODUCT_TYPES"
+                  :key="t.value"
+                  class="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors"
+                  :class="
+                    form.productType === t.value
+                      ? 'border-primary-500 bg-primary-50/50'
+                      : 'border-gray-200 hover:border-gray-300'
+                  "
+                >
+                  <input
+                    v-model="form.productType"
+                    type="radio"
+                    :value="t.value"
+                    name="productType"
+                    class="mt-0.5 h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                  />
+                  <span class="min-w-0">
+                    <span
+                      class="block text-sm font-medium text-gray-900"
+                      :class="form.productType === t.value ? 'text-primary-700' : ''"
+                    >
+                      {{ t.label }}
+                    </span>
+                    <span class="block text-xs text-gray-500">{{ t.hint }}</span>
+                  </span>
+                </label>
+              </div>
+              <p class="mt-1.5 text-xs text-gray-400">
+                {{
+                  form.productType === 'raw_material'
+                    ? 'Used to make garments. Stocked in when bought, and stocked out manually when consumed.'
+                    : 'A garment you sell. Stocked in when made, and stocked out when sold.'
+                }}
+              </p>
+            </div>
+
             <div class="col-span-12 sm:col-span-4">
               <label class="block text-sm font-medium text-gray-700 mb-1.5"
                 >Category</label
@@ -1086,7 +1243,7 @@ function getSupplierName(supplierId: string | null | undefined) {
 
               <div class="space-y-3">
                 <div
-                  v-for="(option, idx) in form.options"
+                  v-for="(option, idx) in form.options.filter((o) => o.name !== '__piecesPerBundle')"
                   :key="idx"
                   class="flex gap-3 items-start"
                 >
@@ -1319,11 +1476,30 @@ function getSupplierName(supplierId: string | null | undefined) {
                 v-model="form.unit"
                 class="block w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm h-9"
               >
-                <option value="unit">Pieces (pcs)</option>
-                <option value="kg">Weight (kg)</option>
-                <option value="m">Length (m)</option>
-                <option value="l">Volume (L)</option>
+                <option v-for="u in availableUnits" :key="u" :value="u">
+                  {{ u.charAt(0).toUpperCase() + u.slice(1) }}
+                </option>
               </select>
+
+              <!-- Optional: only shown for bundles, and never required. Staff may
+                   simply not know how many pieces a bundle holds. -->
+              <div v-if="form.unit === 'bundles'" class="mt-3">
+                <label class="block text-sm font-medium text-gray-700 mb-1.5">
+                  Pieces per bundle
+                  <span class="text-xs text-gray-400 font-normal">(optional)</span>
+                </label>
+                <input
+                  v-model="piecesPerBundle"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="e.g. 12 — leave blank if unknown"
+                  class="block w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm h-9"
+                />
+                <p class="mt-1 text-xs text-gray-400">
+                  Helps convert bundles to pieces. Leave blank if you are not sure.
+                </p>
+              </div>
             </div>
           </div>
         </div>

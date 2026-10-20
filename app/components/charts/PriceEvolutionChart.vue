@@ -97,11 +97,11 @@ const chartOptions = computed(() => ({
     },
     tooltip: {
       callbacks: {
-        label: (context: any) => {
-          return `${context.dataset.label}: ${context.parsed.y.toFixed(2)} ${
-            props.currencySymbol
-          }`;
-        },
+label: (context: any) => {
+            // `parsed.y` can be null for a gap in the series.
+            const value = formatDecimal(context.parsed?.y);
+            return `${context.dataset.label}: ${value} ${props.currencySymbol}`;
+          },
       },
     },
   },
@@ -129,7 +129,7 @@ const hasData = computed(() => {
     <h2 class="text-lg font-medium text-gray-900 mb-4">Price Evolution</h2>
 
     <div v-if="pending" class="flex justify-center py-8">
-      <Icon name="lucide:loader-2" class="h-6 w-6 animate-spin text-gray-400" />
+      <Icon name="lucide:loader-circle" class="h-6 w-6 animate-spin text-gray-400" />
     </div>
 
     <div v-else-if="!hasData" class="text-center py-8 text-gray-500">

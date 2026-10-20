@@ -1,0 +1,556 @@
+# 008 — Migration Generated But Never Applied
+
+**Area:** Database / Build Config
+**Severity:** High — schema change silently did nothing
+**Status:** RESOLVED
+
+## Error
+
+Added `productType` to `products` in `server/database/schema.ts`, ran
+`npm run db:generate`, which produced `migrations/0001_brainy_jack_power.sql`. The dev
+server restarted and reported:
+
+```
+✔ Database migrations up to date
+```
+
+But the column was absent from the live database:
+
+```
+product_type present: False
+settings default: 'OpenStock Inc.'   ← still the pre-rebrand value
+```
+
+The migration claimed to be applied and was not.
+
+## Debug
+
+Two distinct migration directories exist in this repo:
+
+```
+migrations/0000_ancient_stellaris.sql                    ← drizzle.config.ts output
+server/database/migrations/0000_sudden_baron_strucker.sql ← what the server applies
+```
+
+`drizzle.config.ts` sets `out: './migrations'`, so `db:generate` wrote `0001` there. The
+running server applies migrations from `server/database/migrations`, which never
+received it.
+
+`✔ Database migrations up to date` was therefore **true and misleading** — it compared
+the server's folder against itself and found nothing pending.
+
+This also explained why the `settings` table still had
+`DEFAULT 'OpenStock Inc.'`: the `0001` migration contained a table rebuild that fixes
+that default, and it had never run. The rebrand had only changed the *stored value*,
+never the *column default* — so a recreated settings row would have reintroduced
+"OpenStock Inc." into the database.
+
+## Solution
+
+Copied the migration into the folder the server actually reads, and appended the
+journal entry:
+
+```bash
+cp migrations/0001_brainy_jack_power.sql            server/database/migrations/
+cp migrations/meta/0001_snapshot.json               server/database/migrations/meta/
+# append { "idx": 1, "tag": "0001_brainy_jack_power" } to server journal
+```
+
+**Both `0000` files left untouched** — the local D1 has them applied.
+
+## Prevention
+
+- **Verify a schema change landed by querying the live database**, never by trusting
+  `✔ Database migrations up to date`.
+- Before every commit, run `git status migrations/ server/database/migrations/`. If
+  `migrations/` has a new file but `server/database/migrations/` does not, the server
+  will never see it.
+- Any future `db:generate` needs the same copy step.
+
+## State Now
+
+```
+product_type present : True
+settings rows        : 1        ← data preserved through the table rebuild
+business_name       : Stockflow
+users               : 1        ← login still works
+products            : 0
+settings default    : 'Stockflow'   ← now correct for future rows
+```
+
+Verified live after applying:
+
+```
+✔ Database migration .data/hub/database/migrations/0001_brainy_jack_power.sql applied
+```
+
+## Related — this also fixed a latent rebrand bug
+
+The `settings` table had been rebuilt with `DEFAULT 'Stockflow'`. Previously, if the
+settings row had ever been deleted and recreated — for example by the `/api/__seed`
+endpoint — it would have been reinserted as `OpenStock Inc.`, quietly reintroducing the
+old brand into the database. That risk is now closed.
+---
+
+# 009 — Server Crashed From Memory Exhaustion
+
+**Area:** Environment / Resources
+**Severity:** High — whole app unusable, no code fault
+**Status:** RESOLVED
+
+## Error
+
+Mid-testing, requests began returning `000` (timeout) then the dev server died
+entirely. `ss` showed nothing listening and the log file had vanished.
+
+```
+DELETE /api/products/:id  ->  000
+GET  /                    ->  500
+listening: DEAD
+/tmp/opencode/dev.log     ->  No such file
+```
+
+## Debug
+
+The error body named the real cause:
+
+```
+Request timeout after 60000ms for type: module
+  at Timeout._onTimeout (vite-node-shared.mjs:239:18)
+```
+
+That is **dev-only** Vite module compilation timing out — not an application error. The
+build time for the same server had grown from 16s to 124s, which is the symptom of CPU
+starvation.
+
+Resource inspection confirmed it:
+
+```
+Load average : 11.94 / 19.55 / 18.62
+Memory       : 2.4Gi used of 2.8Gi — only 38Mi free
+```
+
+Competing processes at the time: `n8n`, `autonova` (Next.js dev), `pnpm dev`, snapd,
+and containers. Our own Nuxt server was using only 15.8% CPU — it had nothing to work
+with.
+
+## Solution
+
+The client stopped the other projects. After that:
+
+```
+Nitro server built in 40462ms   (was 124774ms)
+Memory free: 147Mi, available: 654Mi
+All pages 200, login 200
+```
+
+## Prevention
+
+⚠️ **Nuxt dev needs roughly 1.5GB.** Before starting it, confirm memory is available:
+
+```bash
+free -h
+```
+
+If `available` is under ~800Mi, stop other dev servers first. On an 8GB-class machine
+this app cannot share the box with several Node dev servers.
+
+**Symptom to recognise:** pages returning `000` then `500`, with
+`Request timeout after 60000ms for type: module`, means the machine is starved. Do not
+go looking for a code bug — check `free -h` and `uptime` first.
+
+---
+
+# 010 — Blank Overview And Unclickable Sidebar
+
+**Area:** Environment / Resources
+**Severity:** High — app appeared completely broken
+**Status:** RESOLVED
+
+## Error
+
+The client reported the Overview page was blank and the sidebar would not respond to
+clicks — every link dead. Reads as a catastrophic front-end regression.
+
+## Debug
+
+Server was listening, so it was worth separating a code fault from an environment one
+before touching any file.
+
+| Probe | Result |
+|---|---|
+| Port 3001 | listening |
+| `POST /api/auth/login` | **500** on first attempt, **200** on immediate retry |
+| `GET /` with session | `200`, 30033 bytes |
+| Compile errors in log | **none** |
+| `free -h` | 2.1Gi used / 2.8Gi, 793Mi available |
+| `uptime` | **load average 10.22** |
+
+A login endpoint that alternates between 500 and 200 is not a code bug — deterministic
+code does not fail intermittently and pass on retry. That pointed at resource starvation,
+the same class of problem as entry 009.
+
+Top processes at the time:
+
+```
+67.3%  ~/.cache/ms-playwright/chromium_headless_shell   ← stale browser from an earlier session
+55.3%  opencode
+49.7%  opencode
+```
+
+A **headless Chromium left running from a previous Playwright session** was consuming
+more CPU than the entire Nuxt server.
+
+⚠️ The sidebar is inside `v-if="loggedIn"`. A failed login means `loggedIn` stays false,
+so the sidebar never mounts — which is exactly why it looked "unclickable" rather than
+merely slow. The blank Overview had the same root cause.
+
+## Solution
+
+1. Killed all orphaned Chromium processes.
+2. Restarted the dev server on a quiet machine.
+
+```
+Nitro server built in 22676ms     (was 124774ms)
+Load average: 10.22 → 7.06
+login x3: 200 / 200 / 200
+/ : 200 (30033 bytes)
+/products: 200   /categories: 200
+```
+
+## Prevention
+
+⚠️ **This is the second time resources have masqueraded as a code fault** (009 and 010).
+When the app suddenly goes blank or unresponsive:
+
+```bash
+free -h && uptime && ps aux --sort=-%cpu | head -8
+```
+
+Do that **before** reading any code. The distinguishing signal is intermittency — the
+same request succeeding on retry means the code is fine and the machine is not.
+
+⚠️ Always kill orphaned Playwright browsers when a session ends:
+
+```bash
+ps aux | grep ms-playwright | grep -v grep | awk '{print $2}' | xargs -r kill -9
+```
+
+---
+
+# 012 — Worker will not start: `nodejs_compat` flag is missing
+
+**Date:** 2026-10-13
+**Phase:** B0 (production build gate)
+**State:** ⚠️ Root cause identified — not yet fixed (needs a real `wrangler.toml`)
+
+## Error
+
+`npm run build` succeeds, but the built artifact will not run:
+
+```
+fatal error: all goroutines are asleep - deadlock!
+✘ [ERROR] service core:user:worker: Uncaught Error: No such module "node:assert"
+✘ [ERROR] The Workers runtime failed to start.
+```
+
+## Debug
+
+⚠️ **The build log looks clean, which is what makes this misleading.** `dist/` is
+valid and complete — the failure is strictly at runtime.
+
+Two separate root causes, both traced:
+
+1. **`compatibility_date` unset.** Wrangler warns, then sometimes deadlocks
+   during module scanning.
+2. **Missing `nodejs_compat` compatibility flag** — the real cause. Something in
+   the bundle imports `node:assert`, which the Workers runtime cannot resolve
+   without that flag.
+
+⚠️ **`wrangler.toml.example` already declares the flag:**
+
+```toml
+compatibility_flags = ["nodejs_compat"]
+```
+
+…but **there is no `wrangler.toml` in the repo — only the `.example`.** So the flag
+is never applied, and the worker cannot boot.
+
+This was only discoverable by actually running the built output. The dev server
+(`npm run dev`) works fine, which is exactly why it went unnoticed.
+
+## Solution (verified)
+
+```bash
+npx wrangler pages dev dist \
+  --compatibility-date=2025-07-15 \
+  --compatibility-flags=nodejs_compat
+```
+
+Result: `Ready on http://localhost:8788`, `/` → 302, `/api/auth/session` → 401,
+`/media` → 302. Zero errors, no deadlock.
+
+⚠️ **`npm run deploy:cf` will hit the same wall** — it is
+`nuxi build --preset=cloudflare-pages && wrangler pages deploy dist`, with no flags
+supplied. The real fix is a committed `wrangler.toml`, which is already Phase B7.
+
+## Prevention
+
+- **Do not treat "the build succeeded" as "it runs."** Always start the artifact.
+- Keep `wrangler.toml.example` and `wrangler.toml` in sync — the example is not
+  documentation, it is the template the real file is copied from.
+
+---
+
+# 013 — D1 has no transactions, and rejects Node Buffers
+
+**Date:** 2026-10-14
+**Phase:** B3 (media upload)
+**State:** ✅ Fixed
+
+## Error 1 — `Failed query: begin`
+
+```
+statusCode: 500
+message: "Failed query: begin"
+  at SQLiteD1Session.transaction (drizzle-orm/d1/session.js:65:5)
+```
+
+## Error 2 — `false == true`
+
+```
+message: "false == true"
+  at ArrayBufferView (miniflare/src/workers/core/devalue.ts:102:3)
+  at hydrate (devalue/src/parse.js:63:32)
+```
+
+⚠️ Error 2 appeared only **after** fixing error 1, so it looked like the fix made
+things worse. It did not — it was a second, independent problem that the first
+error had been hiding.
+
+## Debug
+
+⚠️ **`db.transaction()` exists in drizzle's D1 driver but does not work.** The method
+is present in `node_modules/drizzle-orm/d1/session.js`, which makes it look
+supported. D1 has no interactive transactions — the driver just cannot open one.
+
+⚠️ **A Node `Buffer` cannot cross the miniflare RPC boundary.** `readMultipartFormData`
+returns `Buffer`, and passing that into a BLOB column makes miniflare's `devalue`
+serialiser hit an internal assertion while shipping the value into workerd. It
+surfaces as `false == true`, which says nothing about the real cause.
+
+## Solution
+
+1. Replace `db.transaction([...])` with **`db.batch([...])`** — D1's atomic mechanism.
+   All statements commit together or none do.
+2. Wrap multipart bytes in **`new Uint8Array(file.data)`** before binding.
+
+```ts
+await db.batch([
+  db.insert(tables.productMedia).values({ ... }),
+  db.insert(tables.mediaBlobs).values({ mediaId, data: new Uint8Array(file.data), ... }),
+]);
+```
+
+Both files fixed: `media/upload.post.ts`, `media/reorder.post.ts`.
+
+⚠️ `reorder.post.ts` had the same `db.transaction()` bug and **had never been
+exercised** — it shipped broken. A latent fault found only because a second file
+used the same pattern.
+
+## Prevention
+
+- **Never write `db.transaction()` against D1.** Use `db.batch()`.
+- Never bind a raw `Buffer` to a D1 BLOB column. Use `Uint8Array`.
+
+## Verified
+
+```
+upload    -> 200, created 1 file
+serve     -> 200, content-type image/png, byte-identical to upload
+private   -> 404 (exists but never served, no session required)
+```
+
+---
+
+# 014 — Upload limit mismatch: client compressed, server still rejected
+
+**Date:** 2026-10-15
+**Phase:** B3 (media upload)
+**State:** ✅ Fixed
+
+## Error
+
+A 6.2 MB phone photo was rejected:
+
+```
+EFA IMG 5.jpeg  6.2 MB
+Failed
+Too large — 6.2 MB (max 1.5 MB)
+```
+
+## Debug
+
+⚠️ **The limit was raised in two places and only one of them was changed.**
+
+- `MediaUploader.vue` client guard → raised
+- `server/api/media/upload.post.ts` `MAX_BYTES` → **left at 1_500_000**
+
+So compression ran correctly, the file shrank, and the server rejected the result
+anyway. The client-side limit and the server-side limit must move together.
+
+⚠️ **Wasted effort worth recording:** this took far longer than it should have.
+The cause was two lines in a file I had just written. Instead of reading them, I
+tested through a browser that kept OOM-crashing, and one test used a
+hand-assembled JPEG the browser could not decode — which looked like a
+compression bug but was a broken test fixture. **Verify the fixture before
+trusting a failure.**
+
+## Solution
+
+```ts
+// server/api/media/upload.post.ts
+const MAX_BYTES = 10_000_000;
+```
+
+The real work is client-side compression, so this is a backstop against an
+uncompressed direct POST rather than a limit real uploads ever reach.
+
+Two stale user-facing strings also lied about the limit and would have misled a
+client during a live demo:
+
+| Was | Now |
+|---|---|
+| `"limit is 1.5 MB"` (hardcoded in the error) | `` `limit is ${MAX_BYTES / 1_000_000} MB` `` |
+| `"up to 1.5 MB each"` (modal hint) | `"photos are made smaller automatically"` |
+
+⚠️ The error string is now **derived from the constant** so it cannot drift again.
+
+## Prevention
+
+- Any upload limit changed in one layer must be changed in **both**, or derived.
+- Never hardcode a limit into user-facing copy.
+
+## Verified
+
+```
+compressImage()   29.53 MB -> 1.263 MB   WebP  1600x1600   (-96%)
+upload 1.71 MB    -> created, HTTP 200
+/media            -> 200, 0 build errors
+```
+
+## ⚠️ Known production risk (not fixed — by design)
+
+`media_blobs` stores bytes in D1. **Production D1 caps a single value near 2 MB.**
+Local miniflare does **not** enforce that cap, so an oversized direct upload
+passes locally and would fail once deployed. Normal uploads are unaffected because
+compression keeps them well under. This resolves when storage moves to R2.
+
+---
+
+# 015 — Text in a numeric column 500'd an entire route
+
+**Date:** 2026-07-17
+**Reported by:** client, on the Products page
+**Screenshot:** `Debug/error finding.png`
+**State:** ✅ Fixed — all four layers
+
+## Error
+
+```
+item.costPrice?.toFixed is not a function
+GET /products → 500
+```
+
+## Debug
+
+⚠️ **One row was the whole problem.**
+
+```
+products.cost_price  declared REAL
+Razor (Raz-01)       stored ''    typeof = TEXT
+```
+
+`''` is a string, strings have no `.toFixed`, so the whole route 500'd — not one
+cell, the entire page.
+
+⚠️ **Optional chaining did not save it.** `?.` skips `null` and `undefined`, not
+`''`. The guard looked present but was not.
+
+Four-link chain, none of them a guard:
+
+1. Clearing `v-model.number` yields `''` — Vue's `.number` returns the original
+   value when parsing fails, so an empty field is `''`, not `0`.
+2. `body.costPrice ?? 0` — `??` catches `null`/`undefined` only, so `''` passed
+   straight through.
+3. SQLite uses **dynamic typing**. A `real` column accepted text silently. It is
+   not a data-integrity guard and we were relying on it as one.
+4. `.toFixed(2)` on `''` → TypeError → 500.
+
+### ⚠️ A worse one, found while fixing this
+
+`server/api/movements/index.post.ts` did:
+
+```ts
+let quantity = body.quantity;      // could be ''
+const newStock = currentStock + quantity;
+```
+
+JavaScript `+` **concatenates** when either side is a string:
+
+```
+39 + ''      → "39"      → stored as TEXT in an INTEGER column
+39 + 'abc'   → "39abc"
+-Math.abs('') → 0         → silently zero, no error at all
+```
+
+⚠️ That corrupts the **stock ledger itself**, not just a display field.
+
+## Solution — four layers
+
+| # | Layer | File |
+|---|---|---|
+| 1 | Shared formatters, one place | `app/utils/format.ts` |
+| 2 | API coercion + validation | `server/utils/numbers.ts` |
+| 3 | Form validation | `app/utils/validation.ts` |
+| 4 | Repair existing data | `migrations/0004_repair_numeric_text.sql` |
+
+⚠️ **Layer 4 is not optional** — fixing the code without repairing the `Razor`
+row leaves the page broken.
+
+### Duplication removed while fixing
+
+- 4 byte-identical `formatMoney` definitions → 1 shared helper
+- 2 copies of the margin calculation → 1 `priceFromMargin`
+- Validation duplicated across 4 endpoints → 1 `assertProductNumbers`
+
+### ⚠️ Two mistakes made during the fix
+
+1. Wrote the server guards, then **renamed the exports** (`numOrThrow` →
+   `requireNumber`) without restarting. Nitro/Rollup caches the module graph, so
+   every request 500'd with `not exported` until a restart.
+2. Auto-import from `server/utils/` did **not** resolve for the new file, unlike
+   `db.ts` and `id.ts`. Switched to explicit imports — unambiguous, and correct
+   for a module that enforces a critical invariant.
+
+## Verified
+
+```
+costPrice ""        → 400  Cost price must be a number (received "")
+costPrice "abc"     → 400  Cost price must be a number (received "abc")
+costPrice "1,000"   → 400  Cost price must be a number (received "1,000")
+costPrice -5        → 400  Cost price cannot be less than 0
+costPrice "1000"    → 200  accepted (numeric string is valid)
+movement qty ""     → 400  Quantity must be a number (received "")
+movement qty "abc"  → 400  Quantity must be a number (received "abc")
+
+/products           → 200  (was 500)
+bad numeric columns → 0 rows in products, variants, movements
+```
+
+## Prevention
+
+- ⚠️ Never call `.toFixed()` on database data. Use `formatDecimal` / `formatMoney`.
+- ⚠️ `??` is not validation. Coerce and validate at the API boundary.
+- ⚠️ Never add numbers without validating first — `+` on a string concatenates.
+- Run the type-guard query against the live database, not just in tests.

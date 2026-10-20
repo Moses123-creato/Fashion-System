@@ -25,21 +25,33 @@ export default defineEventHandler(async (event) => {
     return;
   }
 
-  // ============================================================================
-  // PUBLIC ROUTES (no auth required)
-  // ============================================================================
-  const publicRoutes = [
-    '/api/auth/check',
-    '/api/auth/login',
-    '/api/__migrate',
-    '/api/__seed',
-    '/api/__clear',
-  ];
+    // ============================================================================
+    // PUBLIC ROUTES (no auth required)
+    // ============================================================================
+    const publicRoutes = [
+      '/api/auth/check',
+      '/api/auth/login',
+      '/api/__migrate',
+      '/api/__seed',
+      '/api/__clear',
+      // Public storefront feed. Read-only, exposes active products and media
+      // marked visibility='public' only.
+      '/api/public/products',
+      '/api/public/products/',
+    ];
 
-  // These routes have their own secret-based protection
-  if (publicRoutes.includes(path)) {
-    return;
-  }
+    // These routes have their own secret-based protection
+    if (publicRoutes.includes(path)) {
+      return;
+    }
+
+    // Media bytes are served publicly so a storefront can display them without
+    // a session. ⚠️ This is safe ONLY because the handler itself refuses to
+    // serve `visibility = 'private'` media — internal reference photos return
+    // 404 here. Never widen this to the raw media list endpoint.
+    if (path.startsWith('/api/media/file/')) {
+      return;
+    }
 
   // Trailing slash matters: without it '/api/_nuxt_iconXYZ' would also be
   // treated as public. '/api/_auth' is a real endpoint and must stay protected.

@@ -2,9 +2,23 @@
 import { VueDraggable } from 'vue-draggable-plus';
 
 const { data: stats, pending } = await useFetch('/api/dashboard/stats');
-const { data: chartData, pending: chartsPending } = await useFetch('/api/dashboard/charts');
 const { settings } = useSettings();
 const { isAdmin } = useAuth();
+
+// Review period. 'month' = calendar month to date, '30d' = rolling, 'quarter' =
+// last 3 months. Drives the "what was used" figures — those are a flow over time,
+// unlike the valuation cards which are a snapshot of what is on the shelf now.
+const PERIODS = [
+  { value: 'month', label: 'This month' },
+  { value: '30d', label: 'Last 30 days' },
+  { value: 'quarter', label: 'Last 3 months' },
+] as const;
+type PeriodKey = (typeof PERIODS)[number]['value'];
+const period = ref<PeriodKey>('month');
+const { data: chartData, pending: chartsPending, refresh: refreshCharts } =
+  await useFetch('/api/dashboard/charts', { query: { period } });
+
+watch(period, () => refreshCharts());
 const {
   widgets,
   visibleWidgets,
@@ -17,9 +31,13 @@ const {
 } = useDashboardWidgets();
 
 function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('fr-FR', {
+  // 'en-NG' rather than the previous 'fr-FR', which spaced thousands
+  // ("528 000 €") and placed the symbol after the number.
+  const currency = settings.value?.currency || 'NGN';
+  const locale = currency === 'NGN' ? 'en-NG' : 'en-US';
+  return new Intl.NumberFormat(locale, {
     style: 'currency',
-    currency: settings.value?.currency || 'EUR',
+    currency,
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(value);
@@ -38,7 +56,10 @@ const statCards = computed(() => [
   { id: 'total-products', value: stats.value?.totalProducts ?? 0, alert: false },
   { id: 'low-stock', value: stats.value?.lowStockCount ?? 0, alert: (stats.value?.lowStockCount ?? 0) > 0 },
   { id: 'active-suppliers', value: stats.value?.totalSuppliers ?? 0, alert: false },
-  { id: 'total-valuation', value: formatCurrency(stats.value?.totalStockValue ?? 0), alert: false },
+  { id: 'valuation-finished', value: formatCurrency(stats.value?.finishedStockValue ?? 0), alert: false },
+  { id: 'valuation-raw', value: formatCurrency(stats.value?.rawMaterialStockValue ?? 0), alert: false },
+  { id: 'material-used', value: formatCurrency(chartData.value?.periodUsage?.materialValue ?? 0), alert: false },
+  { id: 'sold-value', value: formatCurrency(chartData.value?.periodUsage?.soldValue ?? 0), alert: false },
 ]);
 
 function getStatValue(id: string) {
@@ -57,6 +78,38 @@ const ACCENT = {
   violet: { tile: 'bg-violet-500/10 text-violet-400', strong: 'text-violet-400' },
 } as const;
 
+/**
+ * Recent Activity entries carry a product icon so the list reads like the
+ * Recent Stock Movements table in the approved design. Colour comes from the
+ * product type: raw materials amber (components), finished goods emerald
+ * (sellable garments).
+ */
+function movementAccent(m: { product?: { productType?: string | null } | null }) {
+  const isMaterial = m.product?.productType === 'raw_material';
+  return isMaterial
+    ? {
+        tile: 'bg-amber-500/10 text-amber-400',
+        strong: 'text-amber-400',
+        chip: 'bg-amber-500/10 text-amber-400',
+        label: 'Material',
+        icon: 'lucide:scissors',
+      }
+    : {
+        tile: 'bg-emerald-500/10 text-emerald-400',
+        strong: 'text-emerald-400',
+        chip: 'bg-emerald-500/10 text-emerald-400',
+        label: 'Finished',
+        icon: 'lucide:shirt',
+      };
+}
+
+/** Day only — the movements table reads as a log, not a timestamp. */
+function formatDay(date: Date | string | number): string {
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(
+    new Date(date)
+  );
+}
+
 function accent(widget: { accent?: keyof typeof ACCENT }) {
   return ACCENT[widget.accent ?? 'blue'];
 }
@@ -64,33 +117,48 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
 
 <template>
   <div class="space-y-6">
-    <div class="flex items-end justify-between">
-      <div>
-        <h1 class="text-2xl font-semibold tracking-tight text-gray-900">
+<!-- Stacks below sm: the title and the period control together are wider than a
+         390px viewport, which forced the Edit Dashboard button to wrap onto two
+         lines (Debug/front-end.md entry 007). -->
+      <div class="flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div class="min-w-0">
+          <h1 class="text-2xl font-semibold tracking-tight text-gray-900">
           Overview
         </h1>
         <p class="mt-1 text-sm text-gray-500">
           Business intelligence and inventory metrics.
         </p>
       </div>
-      <div class="flex items-center gap-3">
-        <button
+<div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
+            <div
+              class="flex w-full items-center gap-2 overflow-x-auto rounded-lg border border-gray-200 bg-surface px-3 py-1.5 sm:w-auto sm:flex-none sm:shrink-0"
+            >
+          <Icon name="lucide:calendar-range" class="h-4 w-4 text-gray-400" />
+          <button
+            v-for="p in PERIODS"
+            :key="p.value"
+            type="button"
+            class="whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium transition-colors sm:text-xs"
+            :class="
+              period === p.value
+                ? 'bg-primary-500/15 text-primary-700'
+                : 'text-gray-500 hover:text-gray-900'
+            "
+            :aria-pressed="period === p.value"
+            @click="period = p.value"
+          >
+            {{ p.label }}
+          </button>
+        </div>
+        <UiButton
           v-if="isAdmin"
           @click="isEditMode = !isEditMode"
-          class="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border transition-all"
-          :class="isEditMode 
-            ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-700' 
-            : 'bg-surface border-gray-200 text-gray-700 hover:border-gray-300 hover:shadow-sm'"
+class="w-full shrink-0 sm:w-auto"
+            :class="isEditMode ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-700' : ''"
         >
-          <Icon :name="isEditMode ? 'lucide:check' : 'lucide:layout-grid'" class="h-4 w-4" />
+          <Icon :name="isEditMode ? 'lucide:check' : 'lucide:layout-grid'" class="mr-2 h-4 w-4" />
           {{ isEditMode ? 'Done' : 'Edit Dashboard' }}
-        </button>
-        <div
-          class="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-surface border border-gray-200 rounded-md shadow-sm"
-        >
-          <Icon name="lucide:calendar" class="h-4 w-4 text-gray-400" />
-          <span class="text-xs font-medium text-gray-700">Last 30 Days</span>
-        </div>
+        </UiButton>
       </div>
     </div>
 
@@ -133,10 +201,10 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
         v-for="widget in visibleWidgets"
         :key="widget.id"
         :style="{
-          gridColumn: `span ${widget.width}`,
+          '--w': widget.width,
           gridRow: `span ${widget.height}`,
         }"
-        class="transition-all"
+        class="dash-cell transition-all"
       >
         <NuxtLink
           v-if="widget.type === 'stat'"
@@ -169,7 +237,7 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
                 v-if="widget.id === 'low-stock' && (stats?.lowStockCount ?? 0) > 0"
                 class="inline-flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-400"
               >
-                <Icon name="lucide:alert-triangle" class="h-3 w-3" />
+                <Icon name="lucide:triangle-alert" class="h-3 w-3" />
                 Action needed
               </span>
               <span
@@ -207,7 +275,7 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
 
           <div v-if="widget.id === 'stock-velocity'" class="p-5 flex-1 min-h-0">
             <div v-if="chartsPending" class="flex h-full items-center justify-center">
-              <Icon name="lucide:loader-2" class="h-6 w-6 animate-spin text-gray-300" />
+              <Icon name="lucide:loader-circle" class="h-6 w-6 animate-spin text-gray-300" />
             </div>
             <ChartsStockMovementsChart
               v-else-if="chartData?.movementsChart"
@@ -217,19 +285,142 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
               height="100%"
             />
             <div v-else class="h-full flex flex-col items-center justify-center text-gray-400 border border-dashed border-gray-200 rounded-lg">
-              <Icon name="lucide:bar-chart-2" class="h-8 w-8 mb-2 opacity-30" />
+              <Icon name="lucide:chart-column" class="h-8 w-8 mb-2 opacity-30" />
               <span class="text-xs">No movement data yet</span>
             </div>
           </div>
 
-          <div v-if="widget.id === 'category-split'" class="p-5 flex-1 min-h-0 flex items-center justify-center">
-            <div v-if="chartsPending" class="skeleton h-32 w-32 rounded-full" />
+<!-- flex-col, not items-center: the chart must fill the grid cell height and
+               scroll internally rather than overflow into the neighbouring card. -->
+          <div v-if="widget.id === 'category-split'" class="p-5 flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div v-if="chartsPending" class="skeleton h-32 w-32 rounded-full mx-auto" />
             <ChartsCategoryDistributionChart
               v-else-if="chartData?.productsByCategory?.length"
               :data="chartData.productsByCategory"
+              class="flex-1 min-h-0"
             />
             <div v-else class="h-full flex flex-col items-center justify-center text-gray-400 border border-dashed border-gray-200 rounded-lg w-full">
               <span class="text-xs">No categories defined</span>
+            </div>
+          </div>
+
+          <!-- Inventory Health — hybrid. One real composite score from data that exists
+               today, plus the design's five sub-metrics shown as honest
+               placeholders until the sales history they need is built. -->
+          <div v-if="widget.id === 'inventory-health'" class="p-5 flex-1 min-h-0 overflow-auto">
+            <div v-if="pending" class="skeleton h-40 w-full rounded" />
+            <ChartsInventoryHealthGauge
+              v-else
+              :score="stats?.inventoryHealthScore ?? null"
+              :label="stats?.inventoryHealthLabel ?? null"
+              :metrics="stats?.inventoryHealthMetrics"
+            />
+          </div>
+
+          <!-- Recent Stock Movements — full-width table (spec 004 §4). Six columns,
+               real data from the ledger. Replaces the narrow Recent Activity
+               list as the primary movements view. -->
+          <div v-if="widget.id === 'recent-movements-table'" class="flex-1 min-h-0 overflow-auto">
+            <div v-if="pending" class="p-5 space-y-3">
+              <div v-for="i in 5" :key="i" class="skeleton h-10 w-full rounded" />
+            </div>
+            <div v-else class="overflow-x-auto">
+              <table class="w-full text-left text-sm whitespace-nowrap">
+                <thead class="border-b border-border">
+                  <tr>
+                    <th class="px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">Product</th>
+                    <th class="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">SKU</th>
+                    <th class="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">Type</th>
+                    <th class="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-gray-500">Qty</th>
+                    <th class="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-gray-500">Value</th>
+                    <th class="px-5 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wider text-gray-500">Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="m in stats?.recentMovements ?? []"
+                    :key="m.id"
+                    class="h-[52px] hover:bg-white/[0.02] transition-colors"
+                  >
+                    <td class="px-5 py-2.5">
+                      <div class="flex items-center gap-3">
+                        <div
+                          class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center"
+                          :class="movementAccent(m).tile"
+                        >
+                          <Icon :name="movementAccent(m).icon" class="h-4 w-4" />
+                        </div>
+                        <div class="min-w-0">
+                          <p class="text-[13px] font-semibold text-white truncate max-w-[180px]">
+                            {{ m.product?.name ?? 'Deleted product' }}
+                          </p>
+                          <span
+                            v-if="m.product?.category"
+                            class="mt-0.5 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+                            :class="movementAccent(m).chip"
+                          >
+                            {{ m.product.category.name }}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="px-3 py-2.5 font-mono text-[12px] text-gray-400">
+                      {{ m.product?.sku || '—' }}
+                    </td>
+                    <td class="px-3 py-2.5">
+                      <span
+                        class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                        :class="m.type === 'in' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'"
+                      >
+                        {{ m.type === 'in' ? 'Stock In' : m.type === 'out' ? 'Stock Out' : 'Adjust' }}
+                      </span>
+                    </td>
+                    <td
+                      class="px-3 py-2.5 text-right font-mono text-[13px] font-bold tabular"
+                      :class="m.type === 'in' ? 'text-emerald-400' : 'text-rose-400'"
+                    >
+                      {{ m.type === 'in' ? '+' : '−' }}{{ Math.abs(m.quantity) }}
+                    </td>
+                    <td class="px-3 py-2.5 text-right font-mono text-[13px] font-medium text-white tabular">
+                      {{ formatCurrency(Math.abs(m.quantity) * (m.unitCost ?? 0)) }}
+                    </td>
+                    <td class="px-5 py-2.5 text-right text-[12px] text-gray-400">
+                      {{ formatDay(m.createdAt) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Materials Used — what was consumed in the review period, not what is on
+               the shelf. This is the flow figure; the valuation cards above are
+               the snapshot. -->
+          <div v-if="widget.id === 'material-used-detail'" class="flex-1 min-h-0 overflow-auto">
+            <div v-if="chartsPending" class="p-5 space-y-3">
+              <div v-for="i in 3" :key="i" class="skeleton h-10 w-full rounded" />
+            </div>
+            <template v-else-if="chartData?.materialUsage?.length">
+              <NuxtLink
+                v-for="m in chartData.materialUsage"
+                :key="m.productId"
+                to="/movements"
+                class="flex items-center justify-between gap-3 px-5 py-3 hover:bg-white/[0.02] transition-colors"
+              >
+                <div class="min-w-0">
+                  <p class="text-sm font-medium text-gray-900 truncate">{{ m.name }}</p>
+                  <p class="text-[11px] text-gray-400 mt-0.5 font-mono">
+                    {{ formatCurrency(m.value) }} used
+                  </p>
+                </div>
+                <span class="shrink-0 text-xs font-semibold tabular-nums text-amber-400">
+                  {{ m.quantity }} {{ m.unit }}
+                </span>
+              </NuxtLink>
+            </template>
+            <div v-else class="h-full flex flex-col items-center justify-center p-5 text-gray-400">
+              <Icon name="lucide:scissors" class="h-8 w-8 mb-2 opacity-30" />
+              <p class="text-sm">No materials used in this period.</p>
             </div>
           </div>
 
@@ -280,13 +471,22 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
                 <div class="flex items-center gap-3 min-w-0">
                   <div
                     class="flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center"
-                    :class="movement.type === 'in' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-gray-100 text-gray-400'"
+                    :class="movementAccent(movement).tile"
                   >
-                    <Icon :name="movement.type === 'in' ? 'lucide:arrow-up' : 'lucide:arrow-down'" class="h-4 w-4" />
+                    <Icon :name="movementAccent(movement).icon" class="h-4 w-4" />
                   </div>
                   <div class="min-w-0">
                     <p class="text-sm font-medium text-gray-900 truncate">{{ movement.product?.name }}</p>
-                    <p class="text-[11px] text-gray-400 mt-0.5">{{ formatDate(movement.createdAt) }}</p>
+                    <p class="text-[11px] text-gray-400 mt-0.5 flex items-center gap-1.5">
+                      <span
+                        class="font-semibold"
+                        :class="movementAccent(movement).strong"
+                      >
+                        {{ movementAccent(movement).label }}
+                      </span>
+                      <span>·</span>
+                      <span>{{ formatDate(movement.createdAt) }}</span>
+                    </p>
                   </div>
                 </div>
                 <span
@@ -314,7 +514,7 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
                 class="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-500/15 hover:bg-blue-500/20 text-blue-700 font-medium transition-colors"
                 title="Width"
               >
-                <Icon name="lucide:columns" class="h-3 w-3" />
+                <Icon name="lucide:columns-3" class="h-3 w-3" />
                 {{ widget.width }}
               </button>
               <button
@@ -322,7 +522,7 @@ function accent(widget: { accent?: keyof typeof ACCENT }) {
                 class="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-500/15 hover:bg-blue-500/20 text-blue-700 font-medium transition-colors"
                 title="Height"
               >
-                <Icon name="lucide:rows" class="h-3 w-3" />
+                <Icon name="lucide:rows-3" class="h-3 w-3" />
                 {{ widget.height }}
               </button>
             </div>

@@ -56,3 +56,6 @@ error-handling-diagram.visual-check.json
 
 # Market and competitor research (internal only, not client-facing)
 Research Data/
+
+# Windows filesystem artifacts (WSL / NTFS)
+*:Zone.Identifier

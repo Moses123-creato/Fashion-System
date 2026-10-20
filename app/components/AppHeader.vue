@@ -50,7 +50,7 @@ const breadcrumbs = computed(() => {
 
   const segments = path.split('/').filter(Boolean);
   const crumbs: { name: string; href: string; icon?: string }[] = [
-    { name: 'Dashboard', href: '/', icon: 'lucide:home' },
+    { name: 'Dashboard', href: '/', icon: 'lucide:house' },
   ];
 
   let currentPath = '';
@@ -341,11 +341,11 @@ onMounted(() => {
                     <Icon
                       :name="
                         notification.type === 'error'
-                          ? 'lucide:alert-circle'
+                          ? 'lucide:circle-alert'
                           : notification.type === 'warning'
-                          ? 'lucide:alert-triangle'
+                          ? 'lucide:triangle-alert'
                           : notification.type === 'success'
-                          ? 'lucide:check-circle'
+                          ? 'lucide:circle-check'
                           : 'lucide:info'
                       "
                       class="h-4 w-4"

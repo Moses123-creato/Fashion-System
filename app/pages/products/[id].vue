@@ -260,7 +260,7 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
     </div>
 
     <div v-if="pending" class="flex justify-center py-12">
-      <Icon name="lucide:loader-2" class="h-8 w-8 animate-spin text-gray-400" />
+      <Icon name="lucide:loader-circle" class="h-8 w-8 animate-spin text-gray-400" />
     </div>
 
     <div v-else-if="error" class="text-center py-12 text-red-600">
@@ -371,10 +371,10 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
                     {{ variant.barcode || '—' }}
                   </td>
                   <td class="px-6 py-3 text-right text-gray-500">
-                    {{ variant.costPrice?.toFixed(2) }} {{ currencySymbol }}
+                    {{ formatDecimal(variant.costPrice) }} {{ currencySymbol }}
                   </td>
                   <td class="px-6 py-3 text-right font-medium">
-                    {{ variant.price.toFixed(2) }} {{ currencySymbol }}
+                    {{ formatDecimal(variant.price) }} {{ currencySymbol }}
                   </td>
                   <td class="px-6 py-3 text-right">
                     <span
@@ -473,7 +473,7 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
                         isBestPrice(sp) ? 'text-emerald-400' : 'text-gray-900',
                       ]"
                     >
-                      {{ sp.price.toFixed(2) }} {{ currencySymbol }}
+                      {{ formatDecimal(sp.price) }} {{ currencySymbol }}
                     </span>
                   </td>
                   <td class="px-6 py-3 text-right text-gray-500">
@@ -542,7 +542,7 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
             >
               <span class="text-sm text-gray-500">Cost Price</span>
               <span class="font-medium"
-                >{{ product?.costPrice?.toFixed(2) }} {{ currencySymbol }}</span
+                >{{ formatDecimal(product?.costPrice) }} {{ currencySymbol }}</span
               >
             </div>
             <div
@@ -556,7 +556,7 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
                 >Selling Price</span
               >
               <span class="text-lg font-bold text-primary-600">
-                {{ product?.sellingPrice?.toFixed(2) }} {{ currencySymbol }}
+                {{ formatDecimal(product?.sellingPrice) }} {{ currencySymbol }}
               </span>
             </div>
           </div>
@@ -583,7 +583,7 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
             <div class="flex justify-between items-center">
               <span class="text-sm text-emerald-400">Price</span>
               <span class="text-xl font-bold text-emerald-400">
-                {{ bestSupplier.price.toFixed(2) }} {{ currencySymbol }}
+                {{ formatDecimal(bestSupplier.price) }} {{ currencySymbol }}
               </span>
             </div>
             <div
@@ -777,7 +777,7 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
             {{ selectedSupplierPrice.supplier.name }}
           </h3>
           <span class="text-sm text-gray-500"
-            >Current: {{ selectedSupplierPrice.price.toFixed(2) }}
+            >Current: {{ formatDecimal(selectedSupplierPrice.price) }}
             {{ currencySymbol }}</span
           >
         </div>
@@ -801,7 +801,7 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
                   {{ formatDate(history.createdAt) }}
                 </td>
                 <td class="px-4 py-2 text-right font-medium">
-                  {{ history.price.toFixed(2) }} {{ currencySymbol }}
+                  {{ formatDecimal(history.price) }} {{ currencySymbol }}
                 </td>
               </tr>
               <tr v-if="!selectedSupplierPrice.priceHistory?.length">

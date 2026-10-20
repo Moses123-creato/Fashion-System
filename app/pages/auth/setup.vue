@@ -83,7 +83,7 @@ async function handleSubmit() {
             class="p-3 rounded-md bg-rose-500/10 border border-rose-500/30"
           >
             <p class="text-sm text-red-600 flex items-center gap-2">
-              <Icon name="lucide:alert-circle" class="w-4 h-4" />
+              <Icon name="lucide:circle-alert" class="w-4 h-4" />
               {{ error }}
             </p>
           </div>

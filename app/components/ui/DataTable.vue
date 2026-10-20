@@ -75,7 +75,7 @@ defineSlots<{
             <td :colspan="columns.length" class="h-32 text-center">
               <div class="flex flex-col items-center justify-center gap-3">
                 <Icon
-                  name="lucide:loader-2"
+                  name="lucide:loader-circle"
                   class="h-5 w-5 animate-spin text-gray-900"
                 />
                 <span class="text-xs font-medium text-gray-500 animate-pulse"

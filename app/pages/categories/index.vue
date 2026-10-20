@@ -323,7 +323,7 @@ const topLevelCategories = computed(
         >
           <Icon
             v-if="isSubmitting"
-            name="lucide:loader-2"
+            name="lucide:loader-circle"
             class="h-3.5 w-3.5 animate-spin"
           />
           {{ editingCategory ? 'Update' : 'Create' }}

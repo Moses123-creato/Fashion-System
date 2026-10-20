@@ -118,7 +118,7 @@ const ui = {
       >
         <Icon
           v-if="loading"
-          name="lucide:loader-2"
+          name="lucide:loader-circle"
           class="h-4 w-4 animate-spin"
         />
         <Icon v-else name="lucide:save" class="h-4 w-4" />
@@ -345,7 +345,7 @@ const ui = {
             <h2 :class="ui.cardTitle" class="text-amber-400">
               Developer Tools
             </h2>
-            <Icon name="lucide:code-2" class="h-4 w-4 text-amber-500" />
+            <Icon name="lucide:code-xml" class="h-4 w-4 text-amber-500" />
           </div>
           <div class="p-4 space-y-4">
             <div class="flex items-start gap-3">
@@ -371,7 +371,7 @@ const ui = {
             >
               <Icon
                 v-if="seedLoading"
-                name="lucide:loader-2"
+                name="lucide:loader-circle"
                 class="h-4 w-4 animate-spin"
               />
               <Icon v-else name="lucide:sparkles" class="h-4 w-4" />
@@ -403,7 +403,7 @@ const ui = {
               >
                 <Icon
                   v-if="clearLoading"
-                  name="lucide:loader-2"
+                  name="lucide:loader-circle"
                   class="h-4 w-4 animate-spin"
                 />
                 <Icon v-else name="lucide:trash-2" class="h-4 w-4" />
@@ -413,7 +413,7 @@ const ui = {
 
             <p class="text-xs text-amber-600 text-center">
               <Icon
-                name="lucide:alert-triangle"
+                name="lucide:triangle-alert"
                 class="h-3 w-3 inline-block mr-1"
               />
               These actions cannot be undone

@@ -135,3 +135,20 @@
     scrollbar-width: none;
   }
 }
+/* ---------------------------------------------------------------------------
+   Dashboard widget cells.
+   --w is the widget's preferred column span (set inline from widget.width).
+   The span is clamped to the number of columns the grid actually has at the
+   current breakpoint, so a 4-wide widget cannot overflow a 2-column phone grid.
+   Without this, `grid-column: span 4` on a 2-column grid forces the whole page
+   to pan sideways.
+   --------------------------------------------------------------------------- */
+.dash-cell {
+  grid-column: span min(var(--w, 1), 2);
+}
+
+@media (min-width: 1024px) {
+  .dash-cell {
+    grid-column: span min(var(--w, 1), 4);
+  }
+}

@@ -165,3 +165,184 @@ Recorded so nothing is silently assumed to pass.
 | 6.8 | Real data states (tables with rows, charts with series) | DB holds 0 products by decision | Blocked |
 | 6.9 | Cross-browser (Firefox, Safari, iOS Safari) | Only Chromium tested | TODO |
 | 6.10 | Production build (`npm run build`) | Only dev server exercised | TODO |
+---
+
+## Run 7 — `/media` (2026-10-12)
+
+Dev server `http://localhost:3001`, Chromium, 800×600. Admin session.
+
+| # | Check | Result |
+|---|---|---|
+| 7.1 | `/media` loads | 200, title "Stockflow" |
+| 7.2 | Empty library shows all products with an Add tile | Pass — was a dead end before the fix |
+| 7.3 | Add media by URL (Storefront) | Pass — thumbnail renders, "Main" badge set |
+| 7.4 | Add modal blocks submit until a URL is entered | Pass |
+| 7.5 | `private` → `public` via API | **403**, message shown |
+| 7.6 | `public` → `private` via API | **200** |
+| 7.7 | Move to Internal from the UI | Pass — item moves, eye-off action disappears |
+| 7.8 | No promote action exists on an internal item | Pass — only delete remains |
+| 7.9 | Move to Trash | Pass — thumbnail still present, nothing erased |
+| 7.10 | Trash tab shows "Deleted today" + both actions | Pass |
+| 7.11 | Restore from Trash | Pass — item returns to Storefront |
+| 7.12 | Foreign-key cascade (delete product → media gone) | Pass |
+| 7.13 | Console errors on `/media` | 0 |
+| 7.14 | Product name legibility | **Failed then fixed** — white-on-white, see Debug 010 |
+| 7.15 | Delete-forever button visible | **Failed then fixed** — invalid icon name, see Debug 010 |
+| 7.16 | Action bar overlapping filename | **Failed then fixed** — see Debug 010 |
+
+**Not covered:** mobile/tablet breakpoints, Firefox/Safari, non-admin (viewer)
+role, direct file upload, R2 purge.
+
+⚠️ Note: 6.1 and 6.8 above are now stale — the header search modal and
+notifications dropdown exist and were verified, and the DB holds 8 products.
+
+---
+
+## Run 8 — Icon audit (2026-10-12)
+
+Triggered by: client asked whether icons exist for a modern look.
+
+| # | Check | Result |
+|---|---|---|
+| 8.1 | Icon library installed | `@nuxt/icon` + `@iconify-json/lucide`, 1694 glyphs |
+| 8.2 | Audit all `.vue` for invalid `lucide:*` | 16 files flagged |
+| 8.3 | Audit **widened** to `.ts`/`.js` | **2 more files** the `.vue` pass missed |
+| 8.4 | Replacement names verified to exist before use | 12/12 confirmed |
+| 8.5 | Renames applied | 30 across 17 files |
+| 8.6 | Final audit — all file types | **0 broken** of 180 distinct names |
+| 8.7 | Icons render in the browser | 58/58 carry a real `mask-image` |
+| 8.8 | Console errors after fix | 0 |
+| 8.9 | Dashboard spot-check | shirt, warning triangle, truck, scissors, `heart-pulse`, calendar, grid all visible |
+
+⚠️ **Process failure worth remembering:** the first audit scanned only `.vue` and
+reported "clean" for two files that were actually broken. The `.vue`-only scope
+was the bug, not the icons.
+
+⚠️ `lucide:badge-naira` and `lucide:badge-naira-sign` both **do not exist** — Lucide
+has no Naira glyph. NGN now uses `lucide:banknote`.
+
+---
+
+## Run 9 — Inventory / Orders / Customers / Analytics (2026-10-14)
+
+Stitch designs used: `ella_inventory`, `ella_customers`, `ella_analytics`.
+⚠️ **No Stitch design exists for Orders** — built on the same design system.
+
+| # | Check | Result |
+|---|---|---|
+| 9.1 | `/inventory` loads | 200, breadcrumb auto-derives |
+| 9.2 | Stats read real data | 867 units, ₦1,048,700, 8 products |
+| 9.3 | Table rows + units | 8 rows, units render (`3 dozens`, `5 pieces`) |
+| 9.4 | Rows sorted worst-stock first | Pass |
+| 9.5 | Status/type filters hit the API | Pass |
+| 9.6 | Product name links to `/products/[id]` | Pass |
+| 9.7 | `/orders` loads | 200 |
+| 9.8 | `/customers` loads | 200 |
+| 9.9 | `/analytics` loads with 3 tabs | 200, Sales / Orders / Inventory |
+| 9.10 | Inventory tab shows real figures | ₦1,048,700, 867 units |
+| 9.11 | Sales + Orders tabs show honest empty state | Pass — no invented rows |
+| 9.12 | Sidebar: no Purchases | `hasPurchases: false` |
+| 9.13 | Sidebar: no Returns | `hasReturns: false` |
+| 9.14 | Exactly one Analytics nav entry | `analyticsEntries: 1` |
+| 9.15 | White-on-white text (the media-page trap) | **0 elements** on all 4 pages |
+| 9.16 | Icon names valid | 29 referenced, 0 invalid |
+| 9.17 | Theme tokens valid | 0 unknown |
+
+**Not covered:** mobile/tablet breakpoints, non-admin role, non-Chromium browsers.
+
+⚠️ Orders and Customers are UI shells. They read from an empty list because the
+`orders` / `customers` tables do not exist yet (BACKEND-ROADMAP.md B4). No API is
+called and no rows are fabricated.
+
+---
+
+## Run 10 — Drag-and-drop upload + compression (2026-10-15)
+
+| # | Check | Result |
+|---|---|---|
+| 10.1 | Upload modal opens from a product card | Pass |
+| 10.2 | Storefront / Internal choice present | Pass |
+| 10.3 | Drop zone names the product | Pass |
+| 10.4 | `compressImage` on 3000×3000 noise PNG | **29.53 MB → 1.263 MB** (-96%), WebP, 1600×1600 |
+| 10.5 | EXIF orientation applied | `createImageBitmap({ imageOrientation: 'from-image' })` |
+| 10.6 | Compression failure falls back to original | Pass — never blocks an upload |
+| 10.7 | Server accepts compressed output (1.71 MB) | HTTP 200, created |
+| 10.8 | Public file served with no session | 200, byte-identical to upload |
+| 10.9 | **Private** file served with no session | **404** — never leaks |
+| 10.10 | Public feed excludes raw materials | Pass — 4 finished goods only |
+| 10.11 | Public feed leaks no cost / margin / supplier | Pass — all `false` |
+| 10.12 | Toast system | Works in browser (`window.$toast` present, renders) |
+| 10.13 | All pages still 200 | media, inventory, orders, customers, analytics, products |
+| 10.14 | Build errors | 0 |
+| 10.15 | Dead code / duplicate constants | None found |
+
+⚠️ **The dev server was OOM-killed repeatedly** during this run (only ~67 Mi free;
+`opencode` alone holds ~1.5 GB). Several test steps returned `fetch failed` from
+infrastructure, not application faults. On a machine with more RAM this run is
+uneventful.
+
+⚠️ One early "compression failed" result was a **broken test fixture** — a
+hand-assembled JPEG the browser could not decode. Verified by re-testing with a
+real PIL-encoded JPEG before changing any code.
+
+⚠️ **Not covered:** non-Chromium browsers, touch devices, very large multi-file
+drops, HEIC from iPhone (Safari-only codec), and a compressed file between
+1.5 MB and 2 MB end-to-end through the browser UI.
+
+---
+
+## Run 11 — Numeric validation, all four layers (2026-07-17)
+
+Triggered by the client's `costPrice?.toFixed is not a function` 500.
+
+| # | Check | Result |
+|---|---|---|
+| 11.1 | `/products` before fix | **500** — one text row killed the route |
+| 11.2 | `/products` after fix | **200**, all 12 products render |
+| 11.3 | `Razor` row type after repair | `''` (text) → `0.0` (real) |
+| 11.4 | Bad numeric rows after migration | 0 across products, variants, movements |
+| 11.5 | API `costPrice: ""` | 400 `Cost price must be a number (received "")` |
+| 11.6 | API `costPrice: "abc"` | 400, clear message |
+| 11.7 | API `costPrice: "1,000"` | 400 — thousands separator is not a number |
+| 11.8 | API `costPrice: -5` | 400 `Cost price cannot be less than 0` |
+| 11.9 | API numeric **string** `"1000"` | 200 accepted |
+| 11.10 | Movement `quantity: ""` | 400 — **would have concatenated the ledger to a string** |
+| 11.11 | Movement `quantity: "abc"` | 400 |
+| 11.12 | `stock_quantity` type integrity | 0 text rows |
+| 11.13 | Duplication audit | 1 `formatMoney`, 0 raw money `.toFixed`, 1 `assertProductNumbers` |
+| 11.14 | Server error surfaced in UI | real message shown, not "Failed to save" |
+| 11.15 | Compile errors | 0 |
+
+⚠️ **Not covered yet:** Safari/Firefox rendering of the fallback dash, concurrent
+writes, and i18n number grouping outside `en-NG`.
+
+⚠️ During this fix two of my own mistakes surfaced — a stale module cache after
+renaming exports, and Nitro not auto-importing the new util. Both logged in
+`Debug/backend.md` 015. The lesson: **restart the server after changing module
+exports**, and prefer explicit imports for critical validation.
+
+---
+
+## Run 12 — Demo → production cleanup (2026-10-17)
+
+| # | Check | Result |
+|---|---|---|
+| 12.1 | `DATA-FLOW.md` written | Table map + screen status + demo list |
+| 12.2 | Every nav page audited for a real data source | 10 LIVE, 3 shells found |
+| 12.3 | `/analytics` had a data source | **FAIL → FIXED.** 0 `useFetch`; script ended at the interfaces |
+| 12.4 | `/analytics` figures match the API | `101,498,700` / `913` ✅ |
+| 12.5 | `/orders`, `/customers` in the nav | Hidden via `hiddenUntilData` |
+| 12.6 | Nav links | 10 live, no shells |
+| 12.7 | Login page shows demo credentials | **FAIL → FIXED.** `demo@demo.com / 12345678` was rendering to visitors |
+| 12.8 | `NUXT_PUBLIC_DEMO` | Removed from `.env` + `.env.example` |
+| 12.9 | `public.demo` in `nuxt.config.ts` | Removed |
+| 12.10 | Settings seed/clear buttons | Already dev-only (`v-if="isDev"`) |
+| 12.11 | All 13 routes | **200** |
+| 12.12 | Production build | 0 errors, all deploy artifacts present |
+
+⚠️ **Three pages 500'd** mid-work: `settings` is `Settings | null` until the
+fetch resolves, and SSR renders first — so `settings.currency` threw
+*"Cannot read properties of null"*. Fixed with a null-safe `currency` computed.
+
+⚠️ Both failures were invisible in the demo because the layouts looked finished
+while the numbers behind them were hardcoded zeros.

@@ -238,9 +238,9 @@ function formatDate(date: string): string {
                 >
                   {{
                     user.role === 'admin'
-                      ? 'Administrator'
+                      ? 'Owner'
                       : user.role === 'member'
-                      ? 'Member'
+                      ? 'Staff'
                       : 'Viewer'
                   }}
                 </span>
@@ -327,11 +327,11 @@ function formatDate(date: string): string {
             class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             :disabled="isSubmitting"
           >
-            <option value="member">Member (Full access)</option>
-            <option value="viewer">Viewer (Read-only)</option>
+            <option value="member">Staff (full access, except users)</option>
+            <option value="viewer">Viewer (read-only) — not used by this shop</option>
           </select>
           <p class="mt-1 text-xs text-gray-500">
-            Members can create and modify data. Viewers have read-only access.
+            Staff can create and modify data, including correcting their own mistakes. Only an owner can manage users.
           </p>
         </div>
 
@@ -401,11 +401,11 @@ function formatDate(date: string): string {
             class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
             :disabled="isSubmitting"
           >
-            <option value="member">Member (Full access)</option>
-            <option value="viewer">Viewer (Read-only)</option>
+            <option value="member">Staff (full access, except users)</option>
+            <option value="viewer">Viewer (read-only) — not used by this shop</option>
           </select>
           <p class="mt-1 text-xs text-gray-500">
-            Members can create and modify data. Viewers have read-only access.
+            Staff can create and modify data, including correcting their own mistakes. Only an owner can manage users.
           </p>
         </div>
 

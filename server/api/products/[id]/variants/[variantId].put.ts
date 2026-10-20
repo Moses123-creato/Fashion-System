@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { assertProductNumbers, ValidationError, coerceNumber } from '~~/server/utils/numbers';
 
 export default defineEventHandler(async (event) => {
   const db = useDB();
@@ -6,6 +7,14 @@ export default defineEventHandler(async (event) => {
   const variantId = getRouterParam(event, 'variantId');
   const body = await readBody(event);
 
+  try {
+    assertProductNumbers(body);
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      throw createError({ statusCode: 400, message: error.message });
+    }
+    throw error;
+  }
   if (!productId || !variantId) {
     throw createError({
       statusCode: 400,
@@ -30,12 +39,12 @@ export default defineEventHandler(async (event) => {
       name: body.name,
       sku: body.sku || null,
       barcode: body.barcode || null,
-      costPrice: body.costPrice || 0,
-      marginPercent: body.marginPercent || 30,
-      price: body.price || 0,
+      costPrice: coerceNumber(body.costPrice, 0),
+      marginPercent: coerceNumber(body.marginPercent, 30),
+      price: coerceNumber(body.price, 0),
       taxId: body.taxId || null,
-      stockQuantity: body.stockQuantity || 0,
-      stockMin: body.stockMin || 0,
+      stockQuantity: coerceNumber(body.stockQuantity, 0),
+      stockMin: coerceNumber(body.stockMin, 0),
       supplierId: body.supplierId || null,
       updatedAt: new Date(),
     })
