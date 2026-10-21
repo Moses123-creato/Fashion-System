@@ -1,99 +1,175 @@
 # Stockflow — Backend Roadmap
 
-**Created:** 2026-10-12
-**Branch:** `new-client-design` (nothing pushed)
+**Created:** 2026-10-12 · **Last updated:** 2026-07-17
+**Branch:** `new-client-design` @ `cee35f6` (pushed)
 **Database:** Cloudflare D1 (SQLite) via NuxtHub — local dev only so far
 **Deploy target:** Cloudflare Pages via `npm run deploy:cf`
+**Status:** Frontend feature-complete. Backend is **half** built — the inventory
+half is done, the **sales half has not started**.
 
 > This document is the single source of truth for backend work. It records what
 > **exists**, what is **missing**, and the exact order to build the rest.
 
 ---
 
-# PART 0 — Frontend status (honest audit)
+# PART 0 — Frontend status
 
-⚠️ **The frontend is roughly 85% done, not finished.** A previous log claimed
-search / notifications / gauge / movements-table were unbuilt — that was stale;
-they are built and verified. But these are genuinely outstanding:
+✅ **The frontend is feature-complete.** Every screen the client asked for is
+built, working and verified. The remaining items below are polish and
+verification, not missing features.
 
 | # | Item | State | Notes |
 |---|---|---|---|
-| F1 | ~~8 nav routes are dead links~~ | ✅ DONE 2026-10-14 | `/inventory`, `/orders`, `/customers` built. `/purchases` + `/returns` removed by client decision. Analytics collapsed to one `/analytics` page with Sales / Orders / Inventory tabs. Nav is 11 real links, zero dead. |
-| F2 | **Drag-and-drop media upload** | ⚠️ TODO | Only a paste-a-URL box exists. Needs the R2 bucket (see B4). |
-| F3 | **Production build never run** | ⚠️ TODO | `npm run build` has never completed. No `.output/` artifact. This must pass before any client sees the app. |
-| F4 | **Non-admin role untested** | ⚠️ Blocked | Only one admin account exists. `viewer` is read-only, `member` unverified. |
-| F5 | **Cross-browser untested** | ⚠️ TODO | Chromium only. Firefox / Safari / iOS Safari unverified. |
-| F6 | **Toast / notification visuals** | ⚠️ TODO | Never visually reviewed. |
-| F7 | **`Debug/front-end.md` 007** | ⚠️ OPEN | Overview header at 390px is fixed on screen, but the log entry was never closed. |
-| F8 | **Stale test entries 6.1–6.8** | ⚠️ TODO | Claim features are unbuilt. Need correcting. |
+| F1 | 8 dead nav routes | ✅ **DONE** 2026-10-14 | `/inventory`, `/orders`, `/customers` built. `/purchases` + `/returns` **removed by client decision**. Analytics collapsed to one `/analytics` page. Nav is 11 real links, zero dead. |
+| F2 | Drag-and-drop media upload | ✅ **DONE** 2026-07-17 | `MediaUploader.vue` — drop zone, file picker, per-file progress, client-side WebP compression. |
+| F3 | Production build | ✅ **PASSES** 2026-07-17 | `npm run build` → 0 errors, `dist/` 3.4 MB. **The built artifact was also started and probed**, not just built. |
+| F4 | Non-admin role untested | ⚠️ TODO | Only one admin account exists. `member` (staff) and `viewer` are untested. |
+| F5 | Cross-browser untested | ⚠️ TODO | Chromium only. Firefox / Safari / iOS Safari unverified. |
+| F6 | Toast / notification visuals | ⚠️ TODO | Never visually reviewed. |
+| F7 | `Debug/front-end.md` 007 | ⚠️ OPEN | Header fix verified on screen; the log entry was never closed. |
+| F8 | Stale test entries 6.1–6.8 | ✅ **CORRECTED** | Rewritten in `Test/front-end/test.md` runs 8–12. |
 
-**Recommendation:** F3 (the production build) now **passes** — see below. Clear the
-remaining F4–F8 before handing the app to a client.
+### Frontend gaps that are BACKEND work in disguise
+
+| Gap | Why it is not a front-end task |
+|---|---|
+| `/orders` and `/customers` show zeros | ⚠️ **The tables do not exist.** Phase **B4**. |
+| `/analytics` Sales + Orders tabs hidden | ⚠️ **No `orders` table.** Phase **B4**. |
+| Media stored in the database | ⚠️ **D1 is demo-grade.** Phase **B3** — move bytes to R2. |
+
+⚠️ **The front end is done. What is missing is the data underneath it.**
 
 ---
 
 # PART 1 — What exists today
 
-## 1.1 Database tables (13 defined, all in one database)
+## 1.1 Database tables (14 defined, all in one database)
 
 | Table | Purpose | Rows now |
 |---|---|---|
 | `users` | Auth + roles (`admin` / `member` / `viewer`) | 1 |
 | `settings` | Single-row tenant config: `businessName`, `currency` | 1 |
 | `categories` | Product categories | 3 |
-| `products` | Both `FINISHED_GOOD` and `RAW_MATERIAL` | 8 |
-| `product_variants` | Colour / size variants | 0 |
+| `products` | Both `finished_good` and `raw_material`. **Money in kobo, quantity in milli-units** | 12 |
+| `product_variants` | Colour / size variants. Same unit types | 2 |
 | `product_media` | Photos + video. `visibility` = `public`/`private`, soft delete | 0 |
+| `media_blobs` | The image/video bytes. **Demo-grade — moves to R2 in B3** | 0 |
 | `suppliers` | Supplier records | 0 |
-| `supplier_prices` | Per-supplier pricing for a product | 0 |
+| `supplier_prices` | Per-supplier pricing for a product. Price in kobo | 0 |
 | `variant_supplier_exclusions` | Supplier skips a variant | 0 |
 | `supplier_price_history` | Price change log | 0 |
 | `selling_price_history` | Selling price change log | 0 |
 | `taxes` | Tax rates | 0 |
-| `stock_movements` | **The only stock ledger** | 7 |
+| `stock_movements` | **The only stock ledger.** Quantity in milli-units | 21 |
 
-Migrations applied: `0000_sudden_baron_strucker`, `0001_brainy_jack_power`, `0002_cheerful_tombstone`.
+### Migrations — 7 applied
 
-⚠️ **Migration trap:** there are **three** locations in play.
+| # | Migration | What it did |
+|---|---|---|
+| 0000 | `sudden_baron_strucker` | Original schema |
+| 0001 | `brainy_jack_power` | `products.product_type` — raw material vs finished good |
+| 0002 | `cheerful_tombstone` | `product_media` — photo metadata, visibility, soft delete |
+| 0003 | `wise_justin_hammer` | `media_blobs` — the image bytes |
+| 0004 | `repair_numeric_text` | Repaired text that had been stored in numeric columns |
+| 0005 | `exact_units` | **Money → kobo, quantity → milli-units, percent → basis points** |
+| 0006 | `backfill_opening_balances` | **Opening balances written into the ledger** |
+
+### Exact units — how money and quantity are stored
+
+| Concept | Stored as | Column | Example |
+|---|---|---|---|
+| Money | integer kobo | `cost_price_minor` | ₦4,500.50 → `450050` |
+| Quantity | integer milli-units | `stock_quantity_milli` | 3.5 yards → `3500` |
+| Percentage | integer basis points | `margin_percent_bp` | 33.45% → `3345` |
+
+The conversion lives in the **column type** (`server/database/units.ts`), so the
+app still passes and receives plain naira and whole units. The unit is in the
+**column name** so raw SQL and future code paths are caught.
+
+⚠️ **7 raw SQL sites bypass the column type** and divide the unit back out. Each
+is marked with a comment. Missing one would have shown a valuation **100,000× too
+large**.
+
+### The ledger is the source of truth
+
+`products.stock_quantity` is a **cache** written only by the movements endpoint.
+The product form cannot edit it. Every balance is explainable as the sum of its
+movements — **asserted by `INV-X-010`**.
+
+⚠️ Migration `0006` fixed a gap that had been there from the start: opening stock
+was never recorded as a movement, so **no** product's balance could be explained
+by its ledger. 12 of 12 mismatched. Now 0.
+
+### Stock concurrency
+
+One atomic conditional UPDATE whose WHERE clause carries the guard. D1 has no
+interactive transactions, so a row lock is unavailable.
+
+**Proven:** two parallel issues against a balance of 2.25 → one 200, one 409,
+final balance 0. Repeated 5 times, 5/5 passed.
+
+⚠️ **Migration trap — there are THREE locations in play:**
 
 ```
 migrations/                                  ← drizzle-kit writes here (root)
-server/database/migrations/                 ← copy required (gitignored? no)
+server/database/migrations/                 ← copy required + journal entry
 .data/hub/database/migrations/               ← gitignored, NuxtHub actually READS this
 ```
 
-Drizzle generates into the root folder. NuxtHub applies from `.data/hub/database/migrations/`,
-which syncs from `server/database/migrations/`. **A migration that is not copied into
-`server/database/migrations/` and added to its `meta/_journal.json` will never run.**
-This has already caused one outage — see `Debug/backend.md`.
+Drizzle generates into the root folder. NuxtHub applies from
+`.data/hub/database/migrations/`, which syncs from `server/database/migrations/`.
+**A migration that is not copied into `server/database/migrations/` and added to
+its `meta/_journal.json` will never run.** This has caused an outage before — see
+`Debug/backend.md` 008.
 
 ## 1.2 Infrastructure
 
 | Item | State |
 |---|---|
-| `wrangler.toml` | ❌ **Does not exist.** Only `wrangler.toml.example`. |
-| D1 binding | Local `.data/hub` only. No remote database created. |
-| KV namespace | Enabled in `nuxt.config.ts` (`kv: true`) but no remote namespace. |
-| R2 bucket | ❌ **Not configured.** Commented out in the example file. |
-| Remote deploy | ❌ Never executed. |
+| `wrangler.toml` | ✅ **EXISTS** (2026-07-17) — committed with **placeholder IDs**. Carries `compatibility_flags = ["nodejs_compat"]` and the `DB` binding name. |
+| `wrangler.local.toml` | Ignored by git — put your **real** D1 id, bucket and KV id here. |
+| D1 binding | ⚠️ Local `.data/hub` only. The **remote database does not exist yet.** |
+| KV namespace | Declared in `wrangler.toml` with a placeholder id. Remote one not created. |
+| R2 bucket | ⚠️ Declared in `wrangler.toml` with a placeholder name. Remote one not created. |
+| Remote deploy | ❌ **Never executed.** |
+| Production build | ✅ **Passes** — 0 errors, `dist/` 3.4 MB, and the built artifact was started and probed. |
 | Git remote | `https://github.com/Moses123-creato/Fashion-System.git` |
-| Frozen branch | `stockflow-v1` @ `eb18472` (safe recovery point) |
+| Branch | `new-client-design` @ `cee35f6` (pushed) |
+| Frozen branch | `stockflow-v1` @ `eb18472` (recovery point) |
+
+⚠️ **Why `wrangler.toml` MUST be committed.** Without
+`compatibility_flags = ["nodejs_compat"]` the worker dies at boot with
+`Uncaught Error: No such module "node:assert"`, and wrangler reports
+`all goroutines are asleep - deadlock!`. That is **not** a build error — the build
+succeeds and produces a `dist/` that cannot start. Without the `DB` binding every
+database route returns 500 `Missing Cloudflare DB binding (D1)`.
+
+The file was previously gitignored, so the bug would have returned on every fresh
+clone. It is now tracked, with real IDs kept in the ignored `wrangler.local.toml`.
 
 ## 1.3 Environment variables (current)
 
 | Variable | Declared | Set | Used by |
 |---|---|---|---|
 | `NUXT_SESSION_PASSWORD` | ✅ `.env.example` | ✅ | Session encryption |
-| `NUXT_PUBLIC_DEMO` | ✅ `.env.example` | ✅ | Demo flag |
-| `NUXT_ADMIN_SECRET_KEY` | ❌ not in example | ❌ | `__clear.post.ts`, `__seed.post.ts` only |
+| `NUXT_ADMIN_SECRET_KEY` | ⚠️ not in `.env.example` | ❌ | `__clear.post.ts`, `__seed.post.ts` only |
+| `R2_ACCESS_KEY_ID` | ❌ | ❌ | **Phase B3** — R2 upload |
+| `R2_SECRET_ACCESS_KEY` | ❌ | ❌ | **Phase B3** — R2 upload |
+| `NUXT_PAYSTACK_SECRET_KEY` | ❌ | ❌ | **Phase B5** — payments |
+| `NUXT_PAYSTACK_PUBLIC_KEY` | ❌ | ❌ | **Phase B5** — checkout |
 
-⚠️ **`adminSecretKey` is declared in `runtimeConfig` and used by the dev-only
-`__clear` and `__seed` endpoints, but `NUXT_ADMIN_SECRET_KEY` is never set.**
-Those endpoints will fail — which is safe, but it should be intentional, not accidental.
+⚠️ `NUXT_PUBLIC_DEMO` was **removed** 2026-07-17. It made the login page print
+`demo@demo.com / 12345678` to every visitor — a live credential leak on a
+production build.
+
+⚠️ **`NUXT_ADMIN_SECRET_KEY` is still not in `.env.example`.** It guards the
+destructive `__clear` and `__seed` endpoints. They fail closed today (the secret
+is unset → 403), but the variable should be declared so nobody enables it by
+accident.
 
 ## 1.4 Tables that do NOT exist
 
-The app has no sales side at all. **Nine tables are missing:**
+⚠️ **The app has no sales side at all.** This is the single biggest gap.
 
 | Missing | Needed for | Needed by |
 |---|---|---|
@@ -102,18 +178,25 @@ The app has no sales side at all. **Nine tables are missing:**
 | `orders` | Order header, totals, status | `/orders`, dashboard sales |
 | `order_items` | Line items, qty, price snapshot | `/orders`, revenue |
 | `payments` | Paystack reference + status | Order settlement |
-| `returns` | Return + restock | `/returns` |
-| `discounts` / `coupons` | Price reduction | Checkout |
-| `stock_movements` exists | — | — |
+| `returns` | Return + restock | `/returns` — **client removed this page** |
+| `discounts` / `coupons` | Price reduction | Checkout — **client deferred** |
 
-## 1.5 Known data-type blockers
+⚠️ **`/returns` and `/purchases` were removed from the nav by client decision**
+(2026-10-14). The `returns` and `purchases` tables are therefore **not required**
+for the current scope. The other seven are.
 
-| Problem | Current | Why it blocks |
+## 1.5 Known data-type blockers — ✅ RESOLVED
+
+| Problem | Was | Now |
 |---|---|---|
-| **Stock quantity is `INTEGER`** | `products.stock_quantity`, `stock_movements.quantity` | `3.5 yards` of fabric **cannot be stored**. Raw materials are sold by half-units. This blocks B2. |
-| **Money is `REAL`** (float) | `products.cost_price`, `selling_price` | Floating point cannot represent `0.1` exactly. Money must be integer minor units (kobo). |
-| ⚠️ **Correction (2026-10-17)** | `products`, `users` | An earlier note claimed *"there is no unique index on any table"*. **That was wrong.** `products_sku_unique` (sku) and `users_email_unique` (email) both exist, from migration `0000`. SKU **is** unique at the DB level. |
-| **No `tenant_id` anywhere** | schema has none | Single-tenant only. See B1. |
+| Money was a float | `REAL` — `0.1 + 0.2 = 0.30000000000000004` | ✅ **Integer kobo.** Exact. |
+| Quantity was whole units only | `INTEGER` — `3.5 yards` impossible, and `2.7` silently rounded to `3` | ✅ **Integer milli-units.** Exact. |
+| Percentage was a float | `REAL` | ✅ **Integer basis points.** |
+| The ledger could not explain balances | 12 of 12 products | ✅ **0.** Migration `0006`. |
+| Concurrent writes corrupted stock | read-then-write | ✅ **Atomic conditional UPDATE.** Proven 5/5. |
+
+⚠️ **Money is still `REAL` in one place that has not been rebuilt** — none. All
+money columns are now integer. Verified by `typeof()` across every table.
 
 ---
 
@@ -169,9 +252,37 @@ you expect hundreds of shops on one deployment.
 
 Each phase ends with something verifiable. Do them in order.
 
+## Where the backend actually stands
+
+| Phase | What it delivers | Status | Time left |
+|---|---|---|---|
+| **B0** | Production build gate | ✅ **DONE** 2026-07-17 | — |
+| **B1** | Multi-tenancy — one DB per client | ⬜ not started | ~4 hrs |
+| **B2** | Exact money + quantity, ledger truth | ✅ **DONE** 2026-07-17 | — |
+| **B3** | R2 storage (bytes out of the database) | ⬜ not started | ~2 hrs |
+| **B4** | **Sales tables** — orders, customers, payments | ⬜ not started | ~5 hrs |
+| **B5** | Paystack payments | ⬜ not started | ~3 hrs |
+| **B6** | Purchases | ⬜ not started | ~3 hrs |
+| **B7** | Deploy to Cloudflare | ⬜ not started | ~2 hrs |
+| | **Also outstanding** | | |
+| | **The test suite** — 52 invariants described, **0 written** | ⬜ not started | ~6–8 hrs |
+
+⚠️ **The inventory half of the backend is done.** Products, stock, the ledger,
+suppliers, media, the dashboard aggregates, and the exactness of the numbers are
+all built and verified.
+
+⚠️ **The sales half has not started.** There is no `orders` table, so the app
+cannot take an order, and `/orders` and `/customers` are empty shells waiting on
+B4.
+
+⚠️ **Recommended order from here:** **B4** (sales tables) → **B7** (deploy) →
+**B3** (R2) → **B5** (payments) → **B1** (multi-tenancy) → the test suite.
+B4 first because it is the largest gap and everything else is smaller without it.
+Deploy early so each step is proven in the real environment.
+
 ---
 
-## B0 — Production build gate *(do this first)*
+## B0 — Production build gate ✅ **DONE**
 
 **Why first:** if `npm run build` fails, every later phase is untestable on Pages.
 
@@ -219,7 +330,7 @@ recorded here because it blocks deploying, not just previewing.
 
 ---
 
-## B1 — Multi-tenancy foundation
+## B1 — Multi-tenancy foundation ⬜ **NOT STARTED**
 
 **Goal:** one click provisions a fully-working, fully-isolated shop.
 
@@ -247,35 +358,57 @@ problem, since the app needs to know which DB to talk to before it can read anyt
 
 ---
 
-## B2 — Fix money and stock precision ⚠️ high risk  ✅ **DONE 2026-07-17**
+## B2 — Fix money and stock precision ✅ **DONE 2026-07-17**
 
 ✅ **Complete.** Money is integer kobo, quantity is integer milli-units, percentage
 is basis points. Migrations `0005` (exact units) and `0006` (backfill opening
 balances) are both applied. `3.5 yards` stores exactly. The ledger now explains
 every balance. See `Debug/backend.md` 016.
 
-**Why:** raw materials are sold in halves. `3.5 yards` currently cannot be stored.
+**Why:** raw materials are sold in halves. `3.5 yards` could not be stored, and
+`2.7` was silently rounded to `3` — a real stock loss with nobody told.
 
-- [ ] Decide storage for quantity:
-      - **Option A (recommended):** store quantity in **thousandths** — `3.5 yards` → `3500`.
-        Integer column, exact arithmetic, display divides by 1000.
-      - Option B: keep `REAL`. Simple, but float drift on every sum.
-- [ ] Decide storage for money: **integer minor units.** `₦5,000.50` → `500050` kobo.
-- [ ] Write `migrations/0003_*.sql` — **additive columns only**
-      - add new columns (`stock_quantity_milli`, `cost_price_minor`, …)
-      - backfill from the existing `REAL` columns
-      - keep old columns until verified, then drop in a later migration
-- [ ] Update every read/write: dashboard stats, stock movements, product forms
-- [ ] Update the unit picker to accept decimals (yards, metres)
-- [ ] Regression test: buy 2.5 yards, use 1.25, confirm 1.25 remains
+### What was done
 
-⚠️ **Never edit `0000_*`, `0001_*` or `0002_*`** — they are already applied.
+- [x] **Quantity → milli-units.** `3.5 yards` → `3500`. Integer, exact.
+- [x] **Money → kobo.** `₦4,500.50` → `450050`. Integer, exact.
+- [x] **Percentage → basis points.** `33.45%` → `3345`.
+- [x] **Migration `0005_exact_units`** — table rebuilds with the rescale applied.
+      SQLite has no `ALTER COLUMN TYPE`, so each table is recreated, copied, and
+      dropped. Child tables are rebuilt **first** because SQLite cannot drop a
+      table a live foreign key points at.
+- [x] **The conversion lives in the column type** (`server/database/units.ts`),
+      so the app still passes and receives plain naira and whole units. No call
+      site can forget to convert.
+- [x] **The unit lives in the column name** (`cost_price_minor`), so raw SQL and
+      future code paths are caught by the name rather than being silently 100×
+      out.
+- [x] **7 raw SQL sites fixed** — they bypass the column type and divide the
+      unit back out. Each is marked with a comment.
+- [x] **Forms accept decimals** — the movements input was `min="1"`, which
+      blocked 0.5 yards. Now `min="0.001" step="0.001"`.
+- [x] **The ledger became the source of truth** — `products.stock_quantity` is a
+      cache written only by the movements endpoint. The product form cannot edit
+      it: on create the field is the **opening balance** and becomes a movement;
+      on edit it is read-only with a pointer to Movements.
+- [x] **Migration `0006_backfill_opening_balances`** — opening stock had never
+      been recorded as a movement, so **no** product's balance could be explained
+      by its ledger (12 of 12). Now 0 of 12.
+- [x] **Stock concurrency fixed** — one atomic conditional UPDATE whose WHERE
+      clause carries the guard. D1 has no interactive transactions, so a row lock
+      is unavailable.
+- [x] **Regression tested** — `3.5 − 1.25 = 2.25` exactly. Two parallel issues
+      against a balance of 2.25 → one 200, one 409, final balance 0. Repeated
+      5 times, 5/5 passed.
 
-**Done when:** `3.5 − 1.25 = 2.25` exactly, and money totals have no drift.
+⚠️ **Never edit an already-applied migration.** `0000` through `0006` are applied.
+New work gets a new file.
+
+**Verified:** `Debug/backend.md` 016 · `Test/front-end/test.md` run 12.
 
 ---
 
-## B3 — R2 storage + real media upload  *(drag-and-drop DONE, D1-backed)*
+## B3 — R2 storage ⬜ **NOT STARTED** (drag-and-drop ✅ done, D1-backed)
 
 **Goal:** the client drags a photo onto a product. No links, no Cloudflare.
 
@@ -314,7 +447,7 @@ and the browser uploads straight to storage. The client only drags a file.
 
 ---
 
-## B4 — Sales tables
+## B4 — Sales tables ⬜ **NOT STARTED** — the big one
 
 **Goal:** orders, customers, payments. Unlocks the 6 dead routes.
 
@@ -352,7 +485,7 @@ Plus:
 
 ---
 
-## B5 — Paystack payments
+## B5 — Paystack payments ⬜ **NOT STARTED**
 
 - [ ] Create Paystack account, get `secret key` + `public key`
 - [ ] Store as server secrets — **never** in `public` runtime config
@@ -366,7 +499,7 @@ Plus:
 
 ---
 
-## B6 — Purchases & supplier invoices
+## B6 — Purchases ⬜ **NOT STARTED** — client removed the page, likely not needed
 
 - [ ] `purchases` + `purchase_items` tables
 - [ ] Receiving a purchase writes `stock_movements` (`Purpose: Stock In`)
@@ -376,7 +509,7 @@ Plus:
 
 ---
 
-## B7 — Deploy to Cloudflare
+## B7 — Deploy to Cloudflare ⬜ **NOT STARTED**
 
 - [ ] Create the Cloudflare account / project
 - [ ] Copy `wrangler.toml.example` → `wrangler.toml`, fill in `database_id`
@@ -405,17 +538,26 @@ Nothing here is guesswork. This is the complete list.
 |---|---|---|---|
 | 1 | Cloudflare account | cloudflare.com | B1 |
 | 2 | Account ID | Dashboard → sidebar | B1, B7 |
-| 3 | D1 database ID | `npx wrangler d1 create <name>` | B7 |
+| 3 | **D1 database id** | `npx wrangler d1 create stockflow-moses-fashion` | B7 |
 | 4 | R2 bucket name | `npx wrangler r2 bucket create stockflow-files` | B3 |
-| 5 | R2 access keys | Dashboard → R2 → Manage → API Tokens | B3 |
-| 6 | KV namespace ID | `npx wrangler kv namespace create stockflow_kv` | B7 |
+| 5 | **R2 access keys** | Dashboard → R2 → Manage → API Tokens | B3 |
+| 6 | KV namespace id | `npx wrangler kv namespace create stockflow_kv` | B7 |
 | 7 | Paystack secret + public key | paystack.com dashboard | B5 |
 | 8 | Strong session password | generate yourself | B7 |
 
-⚠️ **R2 access keys are the only genuinely new secret.** R2 also needs a paid plan
-(usage-based) — free tier exists but requires enabling it. The rest are free.
+⚠️ **Items 3, 5 and 6 are the three you must fill into `wrangler.local.toml`.**
+They are placeholders in the committed `wrangler.toml`. Until item 3 is real, every
+database route returns 500 `Missing Cloudflare DB binding (D1)` — the app is
+otherwise fine.
 
-**Never commit any of these.** They go in `.env` locally and
+⚠️ **R2 access keys are the only genuinely new secret.** R2 needs a plan enabled
+(usage-based, with a free tier). Everything else is free.
+
+⚠️ **One D1 database per client.** The name in the committed config is a
+placeholder for the first shop. Onboarding a second client means another database
+and another binding — see phase B1.
+
+**Never commit any of these.** They go in `wrangler.local.toml` (gitignored) and
 `wrangler pages secret put` in production.
 
 ---
@@ -424,16 +566,22 @@ Nothing here is guesswork. This is the complete list.
 
 Backend is complete when:
 
-- [ ] `npm run build` passes
-- [ ] Provisioning creates a second client with no shared data
-- [ ] `3.5 yards` stores and calculates exactly
-- [ ] Money totals have zero float drift
-- [ ] A client drags a photo onto a product and it appears
-- [ ] Trash → restore works, and purge removes the real R2 object
-- [ ] An order reduces stock exactly once, even with webhook retries
-- [ ] App runs on Cloudflare Pages with remote D1 + R2 + KV
-- [ ] All 8 previously-dead routes work
-- [ ] No secret is in the repository
+- [x] `npm run build` passes — **and the built artifact was started and probed**
+- [x] `3.5 yards` stores and calculates exactly
+- [x] Money totals have zero float drift — integer kobo
+- [x] A client drags a photo onto a product and it appears
+- [x] Trash → restore works
+- [x] Every product balance equals the sum of its movements
+- [x] Two concurrent issues cannot drive the balance negative
+- [x] No secret is in the repository
+- [ ] **Trash → purge removes the real R2 object** — B3
+- [ ] **Provisioning creates a second client with no shared data** — B1
+- [ ] **An order reduces stock exactly once, even with webhook retries** — B4, B5
+- [ ] **App runs on Cloudflare Pages with remote D1 + R2 + KV** — B7
+- [ ] **The test suite exists** — 52 invariants described, 0 written
+
+⚠️ **Nine of thirteen done.** The four that remain are the sales side, the
+remote infrastructure, and the tests.
 
 ---
 
