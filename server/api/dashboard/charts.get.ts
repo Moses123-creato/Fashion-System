@@ -24,7 +24,9 @@ export default defineEventHandler(async (event) => {
     .select({
       date: sql<string>`date(${tables.stockMovements.createdAt}, 'unixepoch')`,
       type: tables.stockMovements.type,
-      totalQuantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity}))`,
+      // ⚠️ Raw SQL bypasses the unit types. quantity is stored in MILLI-UNITS, so
+      // divide by 1000 to get whole units.
+      totalQuantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity})) / 1000.0`,
     })
     .from(tables.stockMovements)
     .where(gte(tables.stockMovements.createdAt, thirtyDaysAgo))
@@ -63,8 +65,11 @@ export default defineEventHandler(async (event) => {
       productId: tables.stockMovements.productId,
       name: tables.products.name,
       unit: tables.products.unit,
-      quantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity}))`,
-      value: sql<number>`SUM(ABS(${tables.stockMovements.quantity}) * COALESCE(${tables.stockMovements.unitCost}, 0))`,
+      // ⚠️ Raw SQL bypasses the unit types. Divide milli-units by 1000.
+      quantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity})) / 1000.0`,
+      // ⚠️ Raw SQL bypasses the unit types. milli-units × kobo, so divide by
+      // 1000 × 100 to get naira.
+      value: sql<number>`SUM(ABS(${tables.stockMovements.quantity}) * COALESCE(${tables.stockMovements.unitCost}, 0)) / 100000.0`,
     })
     .from(tables.stockMovements)
     .innerJoin(tables.products, eq(tables.stockMovements.productId, tables.products.id))
@@ -82,8 +87,11 @@ export default defineEventHandler(async (event) => {
   // separate so material consumption can never pollute the sales figure.
   const periodSales = await db
     .select({
-      quantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity}))`,
-      value: sql<number>`SUM(ABS(${tables.stockMovements.quantity}) * COALESCE(${tables.stockMovements.unitCost}, 0))`,
+      // ⚠️ Raw SQL bypasses the unit types. Divide milli-units by 1000.
+      quantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity})) / 1000.0`,
+      // ⚠️ Raw SQL bypasses the unit types. milli-units × kobo, so divide by
+      // 1000 × 100 to get naira.
+      value: sql<number>`SUM(ABS(${tables.stockMovements.quantity}) * COALESCE(${tables.stockMovements.unitCost}, 0)) / 100000.0`,
     })
     .from(tables.stockMovements)
     .innerJoin(tables.products, eq(tables.stockMovements.productId, tables.products.id))
@@ -99,7 +107,9 @@ export default defineEventHandler(async (event) => {
     .select({
       id: tables.products.id,
       name: tables.products.name,
-      stockValue: sql<number>`${tables.products.costPrice} * ${tables.products.stockQuantity}`,
+      // ⚠️ Raw SQL bypasses the unit types. kobo × milli-units, so divide by
+      // 100 × 1000 to get naira.
+      stockValue: sql<number>`(${tables.products.costPrice} * ${tables.products.stockQuantity}) / 100000.0`,
     })
     .from(tables.products)
     .where(eq(tables.products.isActive, true))
@@ -134,7 +144,9 @@ export default defineEventHandler(async (event) => {
     .select({
       type: tables.stockMovements.type,
       count: sql<number>`count(*)`,
-      totalQuantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity}))`,
+      // ⚠️ Raw SQL bypasses the unit types. quantity is stored in MILLI-UNITS, so
+      // divide by 1000 to get whole units.
+      totalQuantity: sql<number>`SUM(ABS(${tables.stockMovements.quantity})) / 1000.0`,
     })
     .from(tables.stockMovements)
     .where(gte(tables.stockMovements.createdAt, thirtyDaysAgo))

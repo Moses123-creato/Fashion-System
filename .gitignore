@@ -26,8 +26,12 @@ logs
 # Wrangler local state (D1 database, etc.)
 .wrangler/
 
-# Wrangler config (contains production IDs)
-wrangler.toml
+# Wrangler config with REAL production IDs (D1 database_id, bucket, KV id).
+# ⚠️ `wrangler.toml` itself IS committed, with placeholder IDs, because it
+# carries the `nodejs_compat` flag and the `DB` binding name. Without those the
+# worker cannot boot at all. Keep your real IDs in this file instead, which
+# stays out of the repository.
+wrangler.local.toml
 
 # Screenshots and design references
 *.png

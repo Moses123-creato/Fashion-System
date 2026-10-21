@@ -31,7 +31,9 @@ export default defineEventHandler(async () => {
   const stockValueByType = await db
     .select({
       productType: tables.products.productType,
-      total: sql<number>`COALESCE(SUM(${tables.products.costPrice} * ${tables.products.stockQuantity}), 0)`,
+      // ⚠️ Raw SQL bypasses the unit types. kobo × milli-units, so divide by
+      // 100 × 1000 to get naira.
+      total: sql<number>`COALESCE(SUM(${tables.products.costPrice} * ${tables.products.stockQuantity}) / 100000.0, 0)`,
     })
     .from(tables.products)
     .where(eq(tables.products.isActive, true))

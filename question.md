@@ -1353,3 +1353,44 @@ pattern as the money fix so there is one mental model rather than two.
 `3`. A client who types `2.7 yards` loses 0.3 yards and nobody is told.
 
 ⚠️ Grouped with `Q-MONEY-01` — one migration, one code sweep, one test pass.
+
+---
+
+## The four manifest questions — ANSWERED (2026-07-17)
+
+| # | Question | Answer |
+|---|---|---|
+| `Q-MONEY-01` | `REAL` → integer kobo? | **YES.** Integer minor units, column renamed to `*_minor`. |
+| `Q-QTY-01` | `INTEGER` → fixed point? | **YES.** Milli-units (×1000), column renamed to `*_milli`. |
+| `Q-CONC-01` | How is concurrency guaranteed? | **A — atomic conditional UPDATE.** One statement, guard in the WHERE clause. |
+| `Q-SKU-01` | Unique + immutable? | **B — unique, but EDITABLE.** A typo must be fixable. |
+| `Q-STOCKSRC-01` | Balance column or ledger? | **A — the ledger is truth.** The balance column is a cache. |
+
+### Why SKU is editable, not immutable
+
+The blueprint template assumed "unique AND immutable". Immutable was rejected because
+fixing a typo would mean **deleting and recreating the product** — which cascades
+away its entire movement history. A boutique has style codes printed on internal
+labels; a typo is more likely and more costly than a stale label. Uniqueness is
+enforced by the database (`products_sku_unique`, from migration `0000`).
+
+### What "the ledger is truth" means in practice
+
+* `products.stock_quantity` is a **cache**, written only by the movements endpoint.
+* The product form **cannot** change stock. On create the field is the **opening
+  balance**, written as a movement. On edit it is read-only, with a pointer to the
+  Movements screen.
+* Migration `0006` backfilled the opening balances for the 12 existing products.
+  Before it, **no** product's balance could be explained by its ledger.
+
+### How money and quantity are stored now
+
+| Concept | Stored as | Column | Example |
+|---|---|---|---|
+| Money | integer kobo | `cost_price_minor` | ₦4,500.50 → `450050` |
+| Quantity | integer milli-units | `stock_quantity_milli` | 3.5 yards → `3500` |
+| Percentage | integer basis points | `margin_percent_bp` | 33.45% → `3345` |
+
+The conversion lives in the **column type** (`server/database/units.ts`), so the app
+still passes and receives plain naira and whole units. No call site can forget it.
+The unit is in the **column name** so raw SQL and future code paths are caught.

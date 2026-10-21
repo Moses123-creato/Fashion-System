@@ -31,7 +31,11 @@ export default defineEventHandler(async (event) => {
       sellingPrice: coerceNumber(body.sellingPrice, 0),
       marginPercent: coerceNumber(body.marginPercent, 30),
       taxId: body.taxId || null,
-      stockQuantity: coerceNumber(body.stockQuantity, 0),
+      // ⚠️ `stockQuantity` is DELIBERATELY ABSENT (Q-STOCKSRC-01 — the ledger
+      // is truth). Omitting it leaves the column untouched, so an edit can
+      // never change the balance without writing a movement. Stock changes
+      // go through the movements endpoint, which writes the ledger and the
+      // balance together.
       stockMin: coerceNumber(body.stockMin, 0),
       stockMax: body.stockMax == null ? null : coerceNumber(body.stockMax, 0),
       unit: body.unit || 'unit',
@@ -41,6 +45,15 @@ export default defineEventHandler(async (event) => {
       updatedAt: new Date(),
     })
     .where(eq(tables.products.id, id));
+
+  // Keep the denormalised media SKU mirror in step. SKUs are editable
+  // (Q-SKU-01 = unique but editable), so a mirror written at upload time would
+  // otherwise hold a stale value forever.
+  const newSku = body.sku || null;
+  await db
+    .update(tables.productMedia)
+    .set({ sku: newSku })
+    .where(eq(tables.productMedia.productId, id));
 
   await db
     .delete(tables.productVariants)

@@ -1451,12 +1451,22 @@ function getSupplierName(supplierId: string | null | undefined) {
             class="grid grid-cols-12 gap-4 bg-gray-50/50 p-4 rounded-lg border border-gray-200/50"
           >
             <div class="col-span-4">
-              <UiInput
-                v-model.number="form.stockQuantity"
-                type="number"
-                label="Current Stock"
-                placeholder="0"
-              />
+              <!-- ⚠️ Stock is the OPENING balance on create, and read-only on edit.
+                     The ledger owns the balance (Q-STOCKSRC-01): an edit that
+                     changed the number directly would leave the ledger unable
+                     to explain it. Adjust stock from Movements. -->
+                <UiInput
+                  v-model.number="form.stockQuantity"
+                  type="number"
+                  step="0.001"
+                  :label="editingProduct ? 'Current Stock (adjust via Movements)' : 'Opening Stock'"
+                  placeholder="0"
+                  :disabled="!!editingProduct"
+                />
+                <p v-if="editingProduct" class="mt-1 text-xs text-gray-500">
+                  To change stock, record a Stock In, Stock Out or Adjustment on
+                  the Movements screen.
+                </p>
             </div>
 
             <div class="col-span-4">

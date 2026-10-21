@@ -247,7 +247,12 @@ problem, since the app needs to know which DB to talk to before it can read anyt
 
 ---
 
-## B2 — Fix money and stock precision ⚠️ high risk
+## B2 — Fix money and stock precision ⚠️ high risk  ✅ **DONE 2026-07-17**
+
+✅ **Complete.** Money is integer kobo, quantity is integer milli-units, percentage
+is basis points. Migrations `0005` (exact units) and `0006` (backfill opening
+balances) are both applied. `3.5 yards` stores exactly. The ledger now explains
+every balance. See `Debug/backend.md` 016.
 
 **Why:** raw materials are sold in halves. `3.5 yards` currently cannot be stored.
 

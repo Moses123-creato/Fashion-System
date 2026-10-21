@@ -8,6 +8,7 @@ import {
   foreignKey,
 } from 'drizzle-orm/sqlite-core';
 import { relations } from 'drizzle-orm';
+import { money, percent, quantity } from './units';
 
 // ============================================================================
 // TAXES
@@ -100,15 +101,15 @@ export const products = sqliteTable('products', {
 
   categoryId: text('category_id').references(() => categories.id),
 
-  costPrice: real('cost_price').default(0),
-  sellingPrice: real('selling_price').default(0),
-  marginPercent: real('margin_percent').default(30),
+  costPrice: money('cost_price_minor').default(0),
+  sellingPrice: money('selling_price_minor').default(0),
+  marginPercent: percent('margin_percent_bp').default(30),
 
   taxId: text('tax_id').references(() => taxes.id),
 
-  stockQuantity: integer('stock_quantity').default(0),
-  stockMin: integer('stock_min').default(0),
-  stockMax: integer('stock_max'),
+  stockQuantity: quantity('stock_quantity_milli').default(0),
+  stockMin: quantity('stock_min_milli').default(0),
+  stockMax: quantity('stock_max_milli'),
 
   unit: text('unit').default('unit'),
 
@@ -164,15 +165,15 @@ export const productVariants = sqliteTable('product_variants', {
   sku: text('sku'),
   barcode: text('barcode'),
 
-  costPrice: real('cost_price').default(0).notNull(),
-  marginPercent: real('margin_percent').default(30),
-  price: real('price').default(0).notNull(),
+  costPrice: money('cost_price_minor').default(0).notNull(),
+  marginPercent: percent('margin_percent_bp').default(30),
+  price: money('price_minor').default(0).notNull(),
 
   taxId: text('tax_id').references(() => taxes.id),
 
-  stockQuantity: integer('stock_quantity').default(0),
-  stockMin: integer('stock_min').default(0),
-  stockMax: integer('stock_max'),
+  stockQuantity: quantity('stock_quantity_milli').default(0),
+  stockMin: quantity('stock_min_milli').default(0),
+  stockMax: quantity('stock_max_milli'),
 
   supplierId: text('supplier_id').references(() => suppliers.id),
 
@@ -449,12 +450,12 @@ export const stockMovements = sqliteTable('stock_movements', {
     enum: ['in', 'out', 'adjustment', 'transfer', 'return'],
   }).notNull(),
 
-  quantity: integer('quantity').notNull(),
+  quantity: quantity('quantity_milli').notNull(),
 
-  stockBefore: integer('stock_before').notNull(),
-  stockAfter: integer('stock_after').notNull(),
+  stockBefore: quantity('stock_before_milli').notNull(),
+  stockAfter: quantity('stock_after_milli').notNull(),
 
-  unitCost: real('unit_cost'),
+  unitCost: money('unit_cost_minor'),
 
   reference: text('reference'),
 
@@ -551,7 +552,7 @@ export const settings = sqliteTable('settings', {
   id: integer('id').primaryKey(),
   businessName: text('business_name').default('Stockflow'),
   currency: text('currency').default('EUR'),
-  defaultMargin: real('default_margin').default(30),
+  defaultMargin: percent('default_margin_bp').default(30),
   lowStockAlert: integer('low_stock_alert', { mode: 'boolean' }).default(true),
   outOfStockAlert: integer('out_of_stock_alert', { mode: 'boolean' }).default(
     true

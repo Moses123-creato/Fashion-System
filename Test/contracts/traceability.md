@@ -15,23 +15,30 @@ Which invariant is proved by which test id.
 | Layer | Invariants | Covered | Pending | Blocked |
 |---|---|---|---|---|
 | unit | 1 | 0 | 1 | 0 |
-| integration | 36 | 0 | 32 | 4 |
+| integration | 37 | 0 | 36 | 1 |
 | e2e | 0 | 0 | 0 | 0 |
-| db | 13 | 0 | 13 | 0 |
-| **Total** | **50** | **0** | **46** | **4** |
+| db | 14 | 0 | 14 | 0 |
+| **Total** | **52** | **0** | **51** | **1** |
 
 ⚠️ **Nothing is covered yet.** The suite has not been written. This matrix is
 the plan and the checklist, not a report of work done.
 
 ## Blocking questions
 
-| Question | Blocks | Affected invariants |
+**All five manifest questions are ANSWERED** (2026-07-17). The gate is closed —
+`manifest-lint --strict` reports 0 open questions.
+
+| Question | Answer | Where it landed |
 |---|---|---|
-| `Q-MONEY-01` — money as REAL vs integer minor units | unit, db | `INV-X-005`, `INV-PROD-002` |
-| `Q-QTY-01` — fractional stock | unit, db, integration | `INV-MOVE-001`, `INV-MOVE-005` |
-| `Q-CONC-01` — stock concurrency mechanism | integration | `INV-MOVE-008` |
-| `Q-SKU-01` — SKU unique + immutable | db, integration | `INV-PROD-001` |
-| `Q-STOCKSRC-01` — balance column vs ledger | db, integration | `INV-MOVE-003` |
+| `Q-MONEY-01` money as REAL vs kobo | **integer kobo** | migration `0005`, `server/database/units.ts` |
+| `Q-QTY-01` fractional stock | **milli-units (×1000)** | migration `0005` |
+| `Q-CONC-01` stock concurrency | **atomic conditional UPDATE** | `movements/index.post.ts` |
+| `Q-SKU-01` SKU unique + immutable | **unique, but editable** | `products_sku_unique` already existed |
+| `Q-STOCKSRC-01` balance column vs ledger | **the ledger is truth** | migration `0006` backfilled the openings |
+
+| Still blocking | Blocks | Affected invariants |
+|---|---|---|
+| *(phase B4)* `customers` table does not exist yet | integration | `INV-X-009` |
 
 ## Entity invariants
 
@@ -77,7 +84,7 @@ the plan and the checklist, not a report of work done.
 | `INV-MOVE-005` sign matches the movement type | integration | high | `INT-MOVEMENT-005` | pending |
 | `INV-MOVE-006` a movement is immutable once written | integration | high | `INT-MOVEMENT-006` | pending |
 | `INV-MOVE-007` movement needs an existing product | integration | high | `INT-MOVEMENT-007` | pending |
-| `INV-MOVE-008` concurrent issues cannot go negative | integration | critical | `INT-MOVEMENT-008` | **blocked** — `Q-CONC-01` |
+| `INV-MOVE-008` concurrent issues cannot go negative | integration | critical | `INT-MOVEMENT-008` | **verified manually** — 2 parallel issues → one 200, one 409, final balance 0. Repeated 5×. |
 | `INV-MOVE-009` movement always references a product | db | critical | `DB-MOVEMENT-009` | pending |
 
 ## Cross-entity invariants
@@ -88,11 +95,12 @@ the plan and the checklist, not a report of work done.
 | `INV-X-002` unauthenticated requests return 401 and leak nothing | integration | critical | `INT-AUTH-002` | pending |
 | `INV-X-003` only an admin may reach the user endpoints | integration | critical | `INT-AUTH-003` | pending |
 | `INV-X-004` the public feed never leaks internal fields | integration | critical | `INT-PUBLIC-004` | pending |
-| `INV-X-005` decimal totals never drift | unit | high | `UNT-MONEY-005` | **blocked** — `Q-MONEY-01` |
+| `INV-X-005` decimal totals never drift | unit | high | `UNT-MONEY-005` | **verified manually** — kobo storage is exact. |
 | `INV-X-006` no numeric column holds text | db | critical | `DB-TYPE-006` | pending |
 | `INV-X-007` every nav screen has a real data source | integration | high | `INT-DATA-007` | pending |
 | `INV-X-008` seed and clear are unreachable in production | integration | critical | `INT-AUTH-008` | pending |
 | `INV-X-009` staff sees customer name + order history, not phone/email/address | integration | critical | `INT-CUSTOMER-009` | **blocked** — needs the `customers` table (B4) |
+| `INV-X-010` every product balance equals the sum of its movements | db | critical | `DB-LEDGER-010` | **verified manually** — 12/12 after migration `0006` |
 
 ## Planned test files
 

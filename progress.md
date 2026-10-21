@@ -479,6 +479,46 @@ redacted. The fields must be **absent** from a staff response, not null.
 Manifest invariant `INV-X-009`; roadmap B4 carries the schema requirement;
 traceability marks it blocked until B4.
 
+### ✅ Run 15 — Exact money, exact quantity, ledger is truth (2026-07-17)
+
+All **five** manifest questions answered and closed. `manifest-lint --strict` now
+reports **0 open questions, 0 errors, 0 warnings**.
+
+| Answer | What changed |
+|---|---|
+| Money → **kobo** | `cost_price_minor` etc. Integer, exact, no float drift |
+| Quantity → **milli-units** | `3.5 yards` = `3500`. `2.7` no longer rounds to `3` |
+| Concurrency → **atomic UPDATE** | Guard in the WHERE clause, not a read-then-write |
+| SKU → **unique, editable** | A typo must be fixable; deleting to fix it would destroy history |
+| Balance → **the ledger is truth** | The product form can no longer write stock |
+
+**Migrations `0005` (exact units) and `0006` (backfill opening balances) — both live.**
+
+⚠️ **Migration `0006` fixed a gap that had been there all along.** No product's
+balance could be explained by its ledger — 12 of 12 — because opening stock was
+never written as a movement. The balances were right; the ledger was incomplete.
+Now **12/12 match**.
+
+⚠️ **A silent stock-loss bug was fixed at the same time.** `requireInt` did
+`Math.round(2.7)` → `3`. A client typing 2.7 yards lost 0.3 yards with nobody
+told. Quantities keep their fraction now.
+
+**The unit lives in the column name; the conversion lives in the column type**
+(`server/database/units.ts`). The app still passes and receives plain naira and
+whole units — no call site can forget to convert.
+
+⚠️ **7 raw SQL sites bypass the column type** and had to be divided back out
+(`SUM(cost_price_minor * stock_quantity_milli) / 100000.0`). Missing one would have
+shown a valuation **100,000× too large**. Each is marked with a comment.
+
+**Concurrency proven, not assumed:**
+```
+2 parallel issues of 2.25 units against a balance of 2.25
+  A → 409 rejected      B → 200, newStock = 0
+  final balance 0, never negative, ledger explains it
+Repeated 5 times → 5 passed, 0 failed
+```
+
 ### Icon audit — RESOLVED (`Debug/front-end.md` 011)
 
 30 invalid Lucide v3 names fixed across 17 files (`loader-2` → `loader-circle`,

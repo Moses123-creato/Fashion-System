@@ -49,7 +49,9 @@ export default defineEventHandler(async (event) => {
   if (search) {
     const like = `%${search}%`;
     conditions.push(
-      sql`lower(${tables.products.name}) LIKE ${like} OR lower(${tables.productMedia.sku}) LIKE ${like}`
+      // ⚠️ Search on the LIVE product SKU. product_media.sku is a mirror
+      // written at upload time and can lag when a SKU is edited.
+      sql`lower(${tables.products.name}) LIKE ${like} OR lower(${tables.products.sku}) LIKE ${like}`
     );
   }
 
@@ -57,7 +59,7 @@ export default defineEventHandler(async (event) => {
     .select({
       id: tables.productMedia.id,
       productId: tables.productMedia.productId,
-      sku: tables.productMedia.sku,
+      sku: tables.products.sku,
       kind: tables.productMedia.kind,
       visibility: tables.productMedia.visibility,
       r2Key: tables.productMedia.r2Key,

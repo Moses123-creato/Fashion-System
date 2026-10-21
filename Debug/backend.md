@@ -554,3 +554,132 @@ bad numeric columns → 0 rows in products, variants, movements
 - ⚠️ `??` is not validation. Coerce and validate at the API boundary.
 - ⚠️ Never add numbers without validating first — `+` on a string concatenates.
 - Run the type-guard query against the live database, not just in tests.
+
+---
+
+# 016 — Money and quantity were floats; the ledger did not explain the balances
+
+**Date:** 2026-07-17
+**Phase:** B2 (exact units) + Q-STOCKSRC-01 (ledger is truth)
+**State:** ✅ Fixed — migrations `0005`, `0006` applied
+
+## Error 1 — floats for money and quantity
+
+```
+products.cost_price        real
+products.selling_price     real
+products.stock_quantity    integer
+stock_movements.quantity   integer
+```
+
+`REAL` is an IEEE 754 double: `0.1 + 0.2 = 0.30000000000000004`. Summing many
+prices accumulates the error, and the dashboard's headline number is a valuation.
+
+⚠️ **Quantity was worse than a float problem.** It was a hard limit. `3.5 yards of
+fabric` could not be stored, and `requireInt` did `Math.round(2.7)` → `3` — a
+**silent stock loss** of 0.3 yards with nobody told.
+
+## Error 2 — the ledger could not explain the balances
+
+⚠️ Found by the new invariant, not by a report:
+
+```
+BEFORE: 12 products whose ledger did not explain the balance
+```
+
+Every product was created with a stock quantity, but **no movement was ever
+written for the opening balance**. The ledger only held the OUT movements. So:
+
+```
+Lining (White):  balance 39000 milli   ledger -6000 milli   missing 45000
+```
+
+The balance was right. The ledger was incomplete. This was always true — the
+`stock_movements` table was never the single source of truth, it was an audit trail
+that happened to omit the opening.
+
+## Debug
+
+⚠️ **SQLite has no `ALTER COLUMN TYPE`.** The first attempt used
+`ALTER TABLE ... RENAME COLUMN`, which renames but keeps the original declared
+type — so `cost_price_minor` was still declared `REAL`. The values were exact
+(180000.0) but the schema and the database disagreed, and `typeof()` checks
+flagged every row.
+
+The fix is a **table rebuild**: create the new shape, copy with the rescale
+applied, drop the old table, rename the new one. Child tables are rebuilt FIRST
+because SQLite cannot drop a table that a live foreign key points at.
+
+⚠️ **One test-harness failure was my own fault.** The first backfill test reported
+"0 rows inserted" and it looked like a broken migration. The SQL was fine — my
+splitter broke the statement on the `;` inside it. The insert ran correctly
+standalone: 12 rows. ⚠️ **Verify the harness before you blame the migration.**
+
+## Solution
+
+| Migration | What |
+|---|---|
+| `0005_exact_units` | Money → kobo, quantity → milli-units, percent → basis points. Table rebuilds with rescale. |
+| `0006_backfill_opening_balances` | Inserts the missing opening-balance movement for every product whose ledger does not explain its balance. Idempotent — it only inserts when the balance is unexplained. |
+
+**The unit lives in the column name** (`cost_price_minor`, `stock_quantity_milli`),
+and the conversion lives in the column type (`server/database/units.ts`), so the
+app still passes and receives plain naira and whole units. A call site cannot
+forget to convert, and raw SQL is caught by the name.
+
+⚠️ **7 raw SQL sites bypass the column type** and had to be divided back out
+(`SUM(cost_price_minor * stock_quantity_milli) / 100000.0`). Each is marked with a
+comment. Missing one would have shown a valuation **100,000× too large**.
+
+## Verified
+
+```
+create  costPrice 1234.56  -> DB 123456 kobo
+create  stockQuantity 39.5 -> DB 39500 milli
+read    -> 1234.56 / 2000.99 / 62.5 / 39.5 / 2.25    exact
+fractional stock out: 3.5 - 1.25 = 2.25              exact
+edit with stockQuantity 999 -> IGNORED, balance unchanged
+ledger == balance for 12/12 products                  after 0006
+dashboard total 149,870,000 milli == 1,498,700 naira  matches raw SQL
+```
+
+### Concurrency — the Q-CONC-01 fix, proven
+
+The old code was read-then-write:
+
+```ts
+const currentStock = product.stockQuantity;   // READ
+const newStock = currentStock + quantity;      // COMPUTE
+if (newStock < 0) throw ...                   // CHECK
+await db.update(...).set({ stockQuantity: newStock });  // WRITE
+```
+
+Two movements together both read the same balance, both computed, and both wrote
+— so the ledger recorded two issues of 8 while the balance ended at 2 instead of
+-6. D1 has no interactive transactions, so a row lock is unavailable.
+
+The fix is **one atomic statement with the guard in the WHERE clause**:
+
+```ts
+db.update(products)
+  .set({ stockQuantity: sql`${products.stockQuantity} + ${deltaMilli}` })
+  .where(and(eq(id), sql`${products.stockQuantity} + ${deltaMilli} >= 0`))
+  .returning(...)
+```
+
+```
+2 parallel issues of 2.25 units, against a balance of 2.25:
+  A -> 409 rejected
+  B -> 200, newStock = 0
+  final balance 0, never negative, ledger explains it
+Repeated 5 times -> 5 passed, 0 failed
+```
+
+## Prevention
+
+- ⚠️ **Never store money or a fractional quantity in a float.** Use the unit
+  column types in `server/database/units.ts`.
+- ⚠️ **Any raw SQL over a unit column must divide the unit back out.** The seven
+  fixed sites are marked; new ones need the same care.
+- ⚠️ **A cache column and a ledger must agree.** Assert it — `INV-X-010` now
+  does, and it immediately caught 12 rows that had been wrong all along.

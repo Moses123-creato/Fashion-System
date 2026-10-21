@@ -346,3 +346,41 @@ fetch resolves, and SSR renders first — so `settings.currency` threw
 
 ⚠️ Both failures were invisible in the demo because the layouts looked finished
 while the numbers behind them were hardcoded zeros.
+
+---
+
+## Run 12 — Exact units, ledger truth, concurrency (2026-07-17)
+
+| # | Check | Result |
+|---|---|---|
+| 12.1 | `costPrice 1234.56` → DB | `123456` kobo ✓ |
+| 12.2 | `sellingPrice 2000.99` → DB | `200099` ✓ |
+| 12.3 | `marginPercent 62.5` → DB | `6250` bp ✓ |
+| 12.4 | `stockQuantity 39.5` → DB | `39500` milli ✓ |
+| 12.5 | `stockMin 2.25` → DB | `2250` ✓ |
+| 12.6 | Stored column types | all `integer` ✓ |
+| 12.7 | Read back | `1234.56 / 2000.99 / 62.5 / 39.5 / 2.25` — exact ✓ |
+| 12.8 | Fractional stock out | `3.5 − 1.25 = 2.25` ✓ |
+| 12.9 | Edit product with `stockQuantity: 999` | **ignored** — balance unchanged ✓ |
+| 12.10 | Opening stock written as a movement | ✓ `in 3500, 0 → 3500, "Opening balance"` |
+| 12.11 | Ledger explains balance, all products | **12/12** after migration `0006` ✓ |
+| 12.12 | Dashboard valuation vs raw SQL | `149,870,000 milli` == `₦1,498,700` ✓ |
+| 12.13 | **2 parallel issues vs 2.25 balance** | one 200, one **409** ✓ |
+| 12.14 | Final balance after the race | `0`, never negative ✓ |
+| 12.15 | Race repeated | **5 rounds, 5 passed, 0 failed** ✓ |
+| 12.16 | Negative balances anywhere | 0 ✓ |
+| 12.17 | `manifest-lint --strict` | 0 errors, 0 warnings, **0 open questions** ✓ |
+| 12.18 | Test probe rows | cleaned up ✓ |
+
+⚠️ **The race test only proves one thing:** that the atomic guard refuses the
+second write. It does not prove the guard is correct under every interleaving.
+A proper test suite (52 invariants) is still unwritten — that is Run 12's
+remaining work, and it is the next build.
+
+⚠️ **The dev server was OOM-killed twice** during this run (3.8 GiB host, `java`
+alone held 954 MB). Killing `java` and the duplicate Nuxt server freed enough to
+finish. Worth knowing before the next long session.
+
+⚠️ One earlier "0 rows inserted" result was **my test harness** breaking the
+statement, not a broken migration. Verified the SQL standalone before changing
+anything.

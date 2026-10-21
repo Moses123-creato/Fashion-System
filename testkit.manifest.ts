@@ -168,7 +168,7 @@ export const manifest: Manifest = {
           name: 'sku',
           type: 'string',
           maxLength: 64,
-          description: 'UNIQUE at the database level (`products_sku_unique`, from migration 0000) but EDITABLE after creation. See open question Q-SKU-01.',
+          description: 'UNIQUE at the database level (`products_sku_unique`) and EDITABLE after creation — a typo must be fixable, and deleting the product to fix it would destroy its movement history.',
         },
         { name: 'barcode', type: 'string', maxLength: 64 },
         { name: 'name', type: 'string', required: true, maxLength: 255 },
@@ -184,14 +184,14 @@ export const manifest: Manifest = {
           min: 0,
           scale: 2,
           sensitive: true,
-          description: '⚠️ Stored as REAL in SQLite. The API rejects non-numeric input; the storage type is tracked as Q-MONEY-01. Planned: integer minor units (kobo).',
+          description: 'Stored as INTEGER kobo (cost_price_minor, ×100). The API accepts and returns plain naira; the column type converts. Exact — no float drift.',
         },
         {
           name: 'sellingPrice',
           type: 'decimal',
           min: 0,
           scale: 2,
-          description: '⚠️ Stored as REAL in SQLite. See Q-MONEY-01.',
+          description: 'Stored as INTEGER kobo (selling_price_minor, ×100).',
         },
         {
           name: 'marginPercent',
@@ -210,7 +210,7 @@ export const manifest: Manifest = {
           name: 'stockQuantity',
           type: 'integer',
           default: 0,
-          description: '⚠️ Denormalised mirror of the movement ledger. INTEGER today, so 3.5 yards cannot be stored and `requireInt` silently rounds 2.7 to 3. ANSWERED: move to milli-units (x1000).',
+          description: 'The cached balance. Stored as INTEGER milli-units (stock_quantity_milli, ×1000) so 3.5 yards is exact. Maintained ONLY by the ledger — the product form cannot write it.',
         },
         {
           name: 'stockMin', type: 'integer', default: 0, description: 'Reorder point. Triggers the "below reorder point" state.' },
@@ -787,8 +787,8 @@ export const manifest: Manifest = {
           layer: 'integration',
           severity: 'critical',
           entity: 'stockMovement',
-          how: 'Hold 10 units. Fire two parallel issues of 10. Exactly one must succeed and the balance must end at 0, never -10.',
-          todo: 'confirm the mechanism: D1 has no interactive transactions, so the guarantee is currently the application-level read-then-write. A row lock or serialised batch is planned — see Q-CONC-01.',
+          how: 'Hold 2.25 units. Fire two parallel issues of 2.25 units each. Exactly one must succeed and the balance must end at 0, never negative.',
+          todo: 'MECHANISM DECIDED (2026-07-17): an atomic conditional UPDATE — one statement whose WHERE clause carries the guard, so the database refuses the write that would go negative. D1 has no interactive transactions, so a row lock is not available. VERIFIED: 2 parallel issues against a balance of 2.25 → one 200, one 409, final balance 0. Repeated 5 times, 5/5 passed.',
         },
       ],
     },
@@ -1009,6 +1009,15 @@ export const manifest: Manifest = {
   // ───────────────────────────────────────────────────────────────────────────
   invariants: [
     {
+      id: 'INV-X-010',
+      statement: 'Every product balance equals the sum of its movements.',
+      kind: 'relation',
+      layer: 'db',
+      enforcedAt: 'db',
+      severity: 'critical',
+      how: 'For every product, assert products.stock_quantity_milli equals SUM(stock_movements.quantity_milli). The ledger is the only writer of the balance; the product form cannot edit it. Migration 0006 backfilled the opening balances so existing data satisfies this.',
+    },
+    {
       id: 'INV-X-001',
       statement: 'A role that lacks a write permission cannot mutate anything, on any endpoint.',
       kind: 'auth',
@@ -1050,7 +1059,7 @@ export const manifest: Manifest = {
       kind: 'money',
       layer: 'unit',
       severity: 'high',
-      how: 'Property test: for any set of unit prices and quantities, the computed total equals the sum of exact per-line totals. ⚠️ Money is currently stored as REAL, so this property is expected to fail until Q-MONEY-01 is resolved.',
+      how: 'Property test: for any set of unit prices and quantities, the computed total equals the sum of exact per-line totals. Money is stored as INTEGER kobo, so the arithmetic is exact and the property must hold.',
     },
     {
       id: 'INV-X-006',
@@ -1106,29 +1115,9 @@ export const manifest: Manifest = {
   // decision on each.
   // ───────────────────────────────────────────────────────────────────────────
   openQuestions: [
-    {
-      id: 'Q-MONEY-01',
-      question: 'Should money move from SQLite REAL to integer minor units (kobo) before the test suite is written?',
-      why: 'Money is currently a float. INV-X-005 asserts exact decimal arithmetic and will fail against REAL storage. Fixing it after the suite is written means rewriting the money tests.',
-      blocks: ['unit', 'db'],
-    },
-    {
-      id: 'Q-CONC-01',
-      question: 'How is stock concurrency guaranteed once D1 has no interactive transactions — a serialised batch, a unique ledger constraint, or the current application-level check?',
-      why: 'INV-MOVE-008 asserts the outcome (balance never negative) but the setup must match the mechanism or the test is flaky.',
-      blocks: ['integration'],
-    },
-    {
-      id: 'Q-SKU-01',
-      question: 'Should products.sku be immutable, as the template assumes? It is already UNIQUE at the database level (`products_sku_unique`). The open part is whether it may be edited after creation — a boutique needs to fix typos, but a changed SKU invalidates any printed label.',
-      why: 'INV-PROD-001 in the template depends on it. Two products can currently share a SKU, and a SKU can be edited after creation.',
-      blocks: ['db', 'integration'],
-    },
-    {
-      id: 'Q-STOCKSRC-01',
-      question: 'Is products.stock_quantity the source of truth, or is the stock_movements ledger? They can currently disagree if a product is edited directly.',
-      why: 'Decides whether the DB layer tests the column, the ledger, or their agreement. Currently a direct edit of stock_quantity writes no movement and silently desynchronises the two.',
-      blocks: ['db', 'integration'],
-    },
+
+
+
+
   ],
 };

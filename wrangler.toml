@@ -1,0 +1,66 @@
+# Cloudflare configuration for Stockflow.
+#
+# Copy of `wrangler.toml.example` with the values that the build and the runtime
+# actually require. The database_id, bucket name and account id are placeholders
+# — replace them with your own before deploying.
+#
+# ⚠️ WHY THIS FILE EXISTS AND MUST NOT BE DELETED
+#
+# 1. `compatibility_flags = ["nodejs_compat"]` is REQUIRED. Without it the
+#    worker dies at boot with:
+#        Uncaught Error: No such module "node:assert"
+#    and wrangler reports "all goroutines are asleep - deadlock!". This is not a
+#    build error — the build succeeds and produces a `dist/` that cannot start.
+#
+# 2. The `[[d1_databases]]` binding must be named `DB`. NuxtHub's
+#    `hubDatabase()` reads that binding by name. Without it every DB-backed
+#    route returns 500 "Missing Cloudflare DB binding (D1)".
+#
+# ⚠️ The D1 database is PER CLIENT (one database per shop). To onboard a new
+# client, create a database for them, add it here under a DIFFERENT binding
+# name or point the app at it via the tenant resolver, and copy the migrations
+# across. See BACKEND-ROADMAP.md phase B1.
+
+name = "stockflow"
+compatibility_date = "2025-07-15"
+compatibility_flags = ["nodejs_compat"]
+
+# Cloudflare Pages
+pages_build_output_dir = ".output/public"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# D1 — the database
+# Create one per client:
+#   npx wrangler d1 create stockflow-moses-fashion
+# Put the id it prints below.
+# ─────────────────────────────────────────────────────────────────────────────
+[[d1_databases]]
+binding = "DB"
+database_name = "stockflow-moses-fashion"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# R2 — photos, video and invoices
+#
+# ⚠️ Right now media bytes are stored in D1 (`media_blobs`). That is DEMO-GRADE:
+# a database is not a file store, and D1 caps a value near 2 MB.
+#
+# Create the bucket:
+#   npx wrangler r2 bucket create stockflow-files
+#
+# Then set the access keys as SECRETS (never in this file):
+#   npx wrangler pages secret put R2_ACCESS_KEY_ID
+#   npx wrangler pages secret put R2_SECRET_ACCESS_KEY
+# ─────────────────────────────────────────────────────────────────────────────
+[[r2_buckets]]
+binding = "BLOB"
+bucket_name = "stockflow-files"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# KV — cache and sessions
+# Create one:
+#   npx wrangler kv namespace create stockflow_kv
+# ─────────────────────────────────────────────────────────────────────────────
+[[kv_namespaces]]
+binding = "KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

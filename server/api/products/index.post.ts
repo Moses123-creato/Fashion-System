@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { assertProductNumbers, ValidationError, coerceNumber } from '~~/server/utils/numbers';
 export default defineEventHandler(async (event) => {
 
@@ -26,7 +27,9 @@ export default defineEventHandler(async (event) => {
     sellingPrice: coerceNumber(body.sellingPrice, 0),
     marginPercent: coerceNumber(body.marginPercent, 30),
     taxId: body.taxId || null,
-    stockQuantity: coerceNumber(body.stockQuantity, 0),
+    // ⚠️ The ledger owns the balance (Q-STOCKSRC-01). A new product starts
+    // at zero; any opening stock is written as a movement below.
+    stockQuantity: 0,
     stockMin: coerceNumber(body.stockMin, 0),
     stockMax: body.stockMax == null ? null : coerceNumber(body.stockMax, 0),
     unit: body.unit || 'unit',
@@ -35,6 +38,35 @@ export default defineEventHandler(async (event) => {
     isActive: true,
     options: body.options || null,
   });
+
+  // ⚠️ OPENING BALANCE (Q-STOCKSRC-01 — the ledger is truth).
+  //
+  // The product's stock field is the OPENING stock, not a free-form balance.
+  // It is written as a movement so the ledger can always be summed to explain
+  // the balance. Without this, a product created with 39 units would have a
+  // balance of 39 and a ledger of nothing — permanently irreconcilable.
+  const openingStock = coerceNumber(body.stockQuantity, 0);
+
+  if (openingStock !== 0) {
+    await db.insert(tables.stockMovements).values({
+      id: generateId('mov'),
+      productId: id,
+      type: 'in',
+      quantity: openingStock,
+      stockBefore: 0,
+      stockAfter: openingStock,
+      unitCost: coerceNumber(body.costPrice, 0),
+      reason: 'Opening balance',
+      reference: null,
+      supplierId: body.supplierId || null,
+    });
+
+    // Now that the movement is recorded, set the cached balance to match.
+    await db
+      .update(tables.products)
+      .set({ stockQuantity: openingStock })
+      .where(eq(tables.products.id, id));
+  }
 
   if (
     body.variants &&

@@ -552,10 +552,14 @@ function formatDate(date: Date | string) {
           <label class="label"
             >Quantity <span class="text-red-500">*</span></label
           >
+          <!-- ⚠️ `min` is 0.001, not 1. Raw materials are sold in fractions —
+               3.5 yards of fabric is a normal quantity. `step` allows
+               thousandths because the storage is milli-units. -->
           <input
             v-model.number="form.quantity"
             type="number"
-            min="1"
+            min="0.001"
+            step="0.001"
             class="input font-mono"
             required
           />
