@@ -70,7 +70,7 @@ verification, not missing features.
 | `returns` / `return_items` | Return header and restock flags (no API yet) | 0 |
 | `discounts` | Coupon codes, limits, expiry (no API yet) | 0 |
 
-### Migrations — 8 applied
+### Migrations — 11 applied
 
 | # | Migration | What it did |
 |---|---|---|
@@ -84,6 +84,18 @@ verification, not missing features.
 | 0007 | `remove_tax` | **Tax feature removed** — `taxes` table and both `tax_id` columns dropped, all data preserved |
 | 0008 | `sales_structure` | **Customers, addresses, orders, order_items, payments, returns, return_items, discounts** — additive, 8 tables + indexes |
 | 0009 | `variant_stock_ownership` | **Moved parent opening stock to the first variant and zeroed the parent** — data-only migration |
+| 0010 | `manual_price_override` | **Per-line manual price override** on an order item, with the reason captured |
+
+⚠️ **Two migration folders, and they disagree.** `server/database/migrations/` is the
+one NuxtHub applies (`hub.database: true`, no override). But `drizzle.config.ts` has
+`out: './migrations'`, so `npm run db:generate` writes to the **root** folder —
+which nothing applies. The two journals differ only in timestamps and the `0000`
+tag (`sudden_baron_strucker` vs `ancient_stellaris`), so no migration has actually
+been lost yet. Fix before the next schema change: set `out: './server/database/migrations'`
+and delete the duplicate folder, or the next migration will silently never run.
+
+⚠️ **Migration 0010 is where the storefront hits a wall:** `orders.status` still has
+no `unmatched` value, which the sync contract needs for unknown SKUs (B9).
 
 ### Exact units — how money and quantity are stored
 
@@ -674,6 +686,8 @@ website has no path in.
 - [ ] **Migration:** add `'unmatched'` to the `orders.status` enum
       ⚠️ The enum is validated at write time; without this, an unknown-SKU order
       cannot be saved and the whole checkout 500s instead of degrading safely.
+      ⚠️ Fix the `drizzle.config.ts` `out` path first (see §1.1) or the migration
+      lands in `migrations/`, which NuxtHub never applies.
 - [ ] **SKU resolution**: `sku` + optional variant → `productId` / `variantId`.
       Unknown SKU → `status = 'unmatched'`, **no stock movement**, staff resolve by hand.
       A website typo must never decrement the wrong product.
