@@ -5,6 +5,7 @@
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev",
+    "dev:host": "nuxt dev --host 0.0.0.0",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
@@ -20,6 +21,7 @@
     "test:integration": "vitest run tests/integration",
     "test:db": "vitest run tests/db",
     "test:e2e": "playwright test",
+    "test:e2e:ip": "BASE_URL=http://$(hostname -I | awk '{print $1}'):3000 playwright test tests/e2e/order-form-insecure.spec.ts",
     "test:watch": "vitest",
     "test:manifest": "manifest-lint testkit.manifest.ts --strict",
     "test:openapi-sync": "tsx scripts/check-openapi-sync.ts",

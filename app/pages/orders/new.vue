@@ -111,7 +111,7 @@ const externalId = ref('');
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 onMounted(() => {
-  externalId.value = `manual-${crypto.randomUUID()}`;
+  externalId.value = `manual-${uuid()}`;
 });
 
 onUnmounted(() => {
@@ -309,7 +309,7 @@ function buildPayload() {
   const payload: Record<string, unknown> = {
     channel: 'manual',
     status: (paymentMode.value === 'paid' ? 'paid' : 'draft') as OrderStatus,
-    externalId: externalId.value || `manual-${crypto.randomUUID()}`,
+    externalId: externalId.value || `manual-${uuid()}`,
     items,
     delivery: 0,
     notes: orderNotes.value.trim() || null,
@@ -362,7 +362,7 @@ async function saveOrder() {
   }
 
   if (!externalId.value) {
-    externalId.value = `manual-${crypto.randomUUID()}`;
+    externalId.value = `manual-${uuid()}`;
   }
 
   isSubmitting.value = true;
