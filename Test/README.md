@@ -30,9 +30,8 @@ testkit.manifest.ts   ← the domain. The source of truth.
 
 ## The gate
 
-`npm run test:manifest` currently reports **5 open questions**. They are real
-decisions that change how tests must be written — most importantly whether money
-moves off SQLite `REAL` before the money tests are written.
+`npm run test:manifest` currently reports **0 open questions** and **70
+invariants** across 17 entities, 59 API operations and 14 screens.
 
 See `Test/contracts/traceability.md` for the full matrix, and
 `testkit.manifest.ts` → `openQuestions` for the questions themselves.

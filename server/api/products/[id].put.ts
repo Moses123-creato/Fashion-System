@@ -1,5 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { assertProductNumbers, ValidationError, coerceNumber } from '~~/server/utils/numbers';
+import { applyStockChange } from '~~/server/utils/stock';
 
 export default defineEventHandler(async (event) => {
   const db = useDB();
@@ -30,12 +31,6 @@ export default defineEventHandler(async (event) => {
       costPrice: coerceNumber(body.costPrice, 0),
       sellingPrice: coerceNumber(body.sellingPrice, 0),
       marginPercent: coerceNumber(body.marginPercent, 30),
-      taxId: body.taxId || null,
-      // ⚠️ `stockQuantity` is DELIBERATELY ABSENT (Q-STOCKSRC-01 — the ledger
-      // is truth). Omitting it leaves the column untouched, so an edit can
-      // never change the balance without writing a movement. Stock changes
-      // go through the movements endpoint, which writes the ledger and the
-      // balance together.
       stockMin: coerceNumber(body.stockMin, 0),
       stockMax: body.stockMax == null ? null : coerceNumber(body.stockMax, 0),
       unit: body.unit || 'unit',
@@ -46,40 +41,130 @@ export default defineEventHandler(async (event) => {
     })
     .where(eq(tables.products.id, id));
 
-  // Keep the denormalised media SKU mirror in step. SKUs are editable
-  // (Q-SKU-01 = unique but editable), so a mirror written at upload time would
-  // otherwise hold a stale value forever.
   const newSku = body.sku || null;
   await db
     .update(tables.productMedia)
     .set({ sku: newSku })
     .where(eq(tables.productMedia.productId, id));
 
-  await db
-    .delete(tables.productVariants)
-    .where(eq(tables.productVariants.productId, id));
+  if (Array.isArray(body.variants)) {
+    const existing = await db.query.productVariants.findMany({
+      where: eq(tables.productVariants.productId, id),
+    });
+    const byId = new Map(existing.map((variant) => [variant.id, variant]));
+    const kept = new Set<string>();
 
-  if (
-    body.variants &&
-    Array.isArray(body.variants) &&
-    body.variants.length > 0
-  ) {
-    const variantsToInsert = body.variants.map((v: any) => ({
-      id: v.id || generateId('var'),
-      productId: id,
-      name: v.name,
-      sku: v.sku || null,
-      barcode: v.barcode || null,
-      costPrice: coerceNumber(v.costPrice, 0),
-      marginPercent: coerceNumber(v.marginPercent, 30),
-      price: coerceNumber(v.price, 0),
-      taxId: v.taxId || null,
-      stockQuantity: coerceNumber(v.stockQuantity, 0),
-      stockMin: coerceNumber(v.stockMin, 0),
-      stockMax: v.stockMax == null ? null : coerceNumber(v.stockMax, 0),
-      supplierId: v.supplierId || null,
-    }));
-    await db.insert(tables.productVariants).values(variantsToInsert);
+    for (const [index, incoming] of body.variants.entries()) {
+      const incomingId = incoming?.id ? String(incoming.id) : null;
+      const current = incomingId ? byId.get(incomingId) : undefined;
+
+      if (incomingId && !current) {
+        throw createError({
+          statusCode: 400,
+          message: `Variant ${index + 1} does not belong to this product`,
+        });
+      }
+
+      const quantity = coerceNumber(
+        incoming?.stockQuantity,
+        current?.stockQuantity ?? 0
+      );
+
+      if (quantity < 0) {
+        throw createError({
+          statusCode: 400,
+          message: `Variant ${index + 1} stock cannot be negative`,
+        });
+      }
+
+      if (current) {
+        kept.add(current.id);
+        await db
+          .update(tables.productVariants)
+          .set({
+            name: incoming.name,
+            sku: incoming.sku || null,
+            barcode: incoming.barcode || null,
+            costPrice: coerceNumber(incoming.costPrice, 0),
+            marginPercent: coerceNumber(incoming.marginPercent, 30),
+            price: coerceNumber(incoming.price, 0),
+            stockMin: coerceNumber(incoming.stockMin, 0),
+            stockMax:
+              incoming.stockMax == null ? null : coerceNumber(incoming.stockMax, 0),
+            supplierId: incoming.supplierId || null,
+            updatedAt: new Date(),
+          })
+          .where(eq(tables.productVariants.id, current.id));
+
+        const delta = Math.round((quantity - (current.stockQuantity ?? 0)) * 1000) / 1000;
+        if (delta !== 0) {
+          await applyStockChange(db, {
+            productId: id,
+            variantId: current.id,
+            type: delta > 0 ? 'in' : 'out',
+            quantity: Math.abs(delta),
+            reason: 'Variant stock adjusted',
+          });
+        }
+        continue;
+      }
+
+      const variantId = generateId('var');
+      await db.insert(tables.productVariants).values({
+        id: variantId,
+        productId: id,
+        name: incoming.name,
+        sku: incoming.sku || null,
+        barcode: incoming.barcode || null,
+        costPrice: coerceNumber(incoming.costPrice, 0),
+        marginPercent: coerceNumber(incoming.marginPercent, 30),
+        price: coerceNumber(incoming.price, 0),
+        stockQuantity: 0,
+        stockMin: coerceNumber(incoming.stockMin, 0),
+        stockMax:
+          incoming.stockMax == null ? null : coerceNumber(incoming.stockMax, 0),
+        supplierId: incoming.supplierId || null,
+      });
+
+      if (quantity > 0) {
+        await applyStockChange(db, {
+          productId: id,
+          variantId,
+          type: 'in',
+          quantity,
+          reason: 'Opening balance',
+        });
+      }
+    }
+
+    for (const current of existing) {
+      if (kept.has(current.id)) continue;
+
+      const movement = await db.query.stockMovements.findFirst({
+        where: eq(tables.stockMovements.variantId, current.id),
+        columns: { id: true },
+      });
+      const orderLine = await db.query.orderItems.findFirst({
+        where: eq(tables.orderItems.variantId, current.id),
+        columns: { id: true },
+      });
+
+      if (movement || orderLine) {
+        throw createError({
+          statusCode: 409,
+          message: `"${current.name}" has stock or order history and cannot be removed.`,
+        });
+      }
+
+      await db
+        .delete(tables.productVariants)
+        .where(
+          and(
+            eq(tables.productVariants.id, current.id),
+            eq(tables.productVariants.productId, id)
+          )
+        );
+    }
   }
 
   return { success: true };

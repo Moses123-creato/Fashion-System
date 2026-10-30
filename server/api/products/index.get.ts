@@ -8,11 +8,9 @@ export default defineEventHandler(async () => {
     with: {
       category: true,
       supplier: true,
-      tax: true,
       variants: {
         with: {
           supplier: true,
-          tax: true,
         },
       },
     },

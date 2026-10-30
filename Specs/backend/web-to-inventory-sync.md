@@ -1,7 +1,8 @@
 # Web to Inventory Sync — Stockflow
 
-**Status:** SPEC — nothing built yet
-**Date:** 2026-10-07
+**Status:** Phase 1 built; Phase 2 APIs and list pages built (B4, 2026-10-25).
+The manual order form is still pending; public API + payments pending.
+**Date:** 2026-10-07 · **Updated:** 2026-10-25
 **Branch:** `new-client-design`
 **Supersedes:** all WooCommerce integration work (struck out)
 
@@ -41,37 +42,37 @@ Verified against the live database and the API routes.
 
 | Area | Evidence |
 |---|---|
-| Products | `products` table + full CRUD API. Variants, SKUs, barcode, cost/selling price, tax, stock min/max |
+| Products | `products` table + full CRUD API. Variants, SKUs, barcode, cost/selling price, stock min/max |
 | Variants | `product_variants` — name, SKU, price, own stock |
 | Categories | `categories` + CRUD |
 | Suppliers | `suppliers`, `supplier_prices`, `supplier_price_history` + CRUD |
 | Stock ledger | `stock_movements` — type, quantity, stock_before, stock_after, unit_cost, reference |
-| Taxes | `taxes` — rate, default flag |
 | Users & roles | `users` — admin / member / viewer, enforced in `server/middleware/auth.ts` |
 | Settings | `settings` — business name, currency, margins, alert toggles |
 | Dashboard | `/api/dashboard/stats`, `/api/dashboard/charts` |
 
-42 API routes total.
+**59 API operations** in `openapi.json` (2026-10-25; excludes the three `__`
+dev utilities).
 
-### 1.2 Missing — must be built
+### 1.2 Built in B4 vs still missing
 
-| Missing | Impact | Priority |
-|---|---|---|
-| **`orders` table** | **Blocking.** Nothing can be sold or recorded | P0 |
-| **`order_items` table** | **Blocking.** Order lines | P0 |
-| **`customers` table** | **Blocking.** No customer records exist at all | P0 |
-| Returns / refunds | Staff need it per contract | P1 |
-| `/orders` page | Currently a dimmed, non-clickable link | P0 |
-| `/customers` page | Currently a dimmed, non-clickable link | P0 |
-| `/returns` page | Currently a dimmed, non-clickable link | P1 |
-| Public write API for the website | Website has no way in | P0 |
-| Webhook receiver | Payment confirmation does not reach us | P0 |
+| Item | State (2026-10-25) |
+|---|---|
+| `orders`, `order_items`, `customers`, `payments` tables | ✅ Built and migrated in B4 |
+| `/orders` page | ✅ List, status filter and sales tiles; **detail, create and status-action UI not built** |
+| `/customers` page | ✅ List and search; **detail, create and edit UI not built** |
+| Returns / refunds | 🟡 Tables only; **no API or UI**. `/returns` was removed by client decision |
+| Manual order form | ⬜ **Not built.** Order creation currently exists only as `POST /api/orders` |
+| Public write API for the website | ⬜ Pending Phase 3 |
+| Webhook receiver | ⬜ Pending Phase 4 |
 
-**Confirmed answers to the two questions asked:**
+**Answers to the two questions asked, updated after B4:**
 
 - **Can staff add products?** Yes. Full working CRUD, no change needed.
-- **Can staff add customers?** **No.** No page, no API route, and no `customers`
-  table in the database. This must be built before any order can reference a customer.
+- **Can staff add customers?** **Not standalone.** The `customers` table and read/
+  edit APIs exist, and an order creates or matches a customer automatically. There
+  is no create-customer form or `POST /api/customers`; staff cannot add a customer
+  by hand until the manual order form exists.
 
 ### 1.3 Roles
 
@@ -130,9 +131,8 @@ Sent by the Next.js server on checkout:
   "payment_status": "pending",
   "currency": "NGN",
   "subtotal": 145000,
-  "tax_total": 21750,
-  "shipping_total": 5000,
-  "total": 171750,
+  "shipping_total": 0,
+  "total": 145000,
   "customer": {
     "external_id": "cust_5512",
     "name": "Amaka Obi",
@@ -154,8 +154,7 @@ Sent by the Next.js server on checkout:
       "variant": "L",
       "quantity": 2,
       "unit_price": 50000,
-      "line_total": 100000,
-      "tax_rate": 7.5
+      "line_total": 100000
     }
   ],
   "notes": "Please call before delivery"
@@ -255,14 +254,14 @@ webhook would permanently corrupt stock history.
 
 ## 4. Delivery Phases
 
-### Phase 1 — Database foundation (P0)
+### Phase 1 — Database foundation (P0) ✅ **DONE**
 
 New tables. No behaviour change yet.
 
 | Table | Key columns |
 |---|---|
 | `customers` | id, external_id, name, email, phone, default_address, notes, marketing_opt_in, created_at |
-| `orders` | id, order_number, external_id **unique**, channel, payment_provider, payment_reference, payment_status, status, currency, subtotal, tax_total, shipping_total, total, customer_id, delivery_address, notes, created_at, updated_at |
+| `orders` | id, order_number, external_id **unique**, channel, payment_provider, payment_reference, payment_status, status, currency, subtotal, shipping_total, total, customer_id, delivery_address, notes, created_at, updated_at |
 | `order_items` | id, order_id, product_id, variant_id, sku, name, variant, quantity, unit_price, line_total, cost_price |
 | `returns` | id, order_id, reason, status, refund_amount, created_by, created_at |
 | `return_items` | id, return_id, order_item_id, quantity, restock |
@@ -272,21 +271,23 @@ New tables. No behaviour change yet.
 - **Migrations are additive only.** Never edit `0000_*` files — the local D1 has them
   applied and `schema.ts` is the live Drizzle source.
 
-### Phase 2 — Staff pages (P0)
+### Phase 2 — Staff pages (P0) 🟡 **PARTIALLY DONE** (2026-10-25)
 
-| Page | Who | Work |
+| Page | Who | State |
 |---|---|---|
-| `/orders` | member+ | List, filter by status, detail, create manually, mark paid, cancel |
-| `/customers` | member+ | List, search, detail with order history, create/edit |
-| Order form | member+ | Pick customer (or new), add product + variant + qty, auto price, save |
-| `/movements` | member+ | **Existing** — becomes the audit trail for all channels |
+| `/orders` | member+ | ✅ List, filter, sales tiles. ⬜ Detail, create, mark-paid/cancel controls |
+| `/customers` | member+ | ✅ List, search. ⬜ Detail, create/edit controls |
+| Order form | member+ | ⬜ **Not built.** `POST /api/orders` exists and is verified |
+| `/movements` | member+ | ✅ **Existing** — the audit trail for all channels |
 
 Manual order entry must produce **the same** `stock_movements` rows as a website order.
-One code path, two doors in.
+One code path, two doors in. The API already guarantees that; only the staff-facing
+form is missing.
 
-### Phase 3 — Public API (P0)
+### Phase 3 — Public API (P0) ⬜ **NEXT**
 
 `/api/public/*` behind the API key. Read-only catalogue first, then orders.
+`GET /api/public/products` exists; the authenticated checkout/write endpoints do not.
 
 ### Phase 4 — Payments (P0)
 

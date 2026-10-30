@@ -8,10 +8,7 @@ const { unreadCount } = useNotifications();
 const { railCollapsed, isMobileOpen, hydrate, setCollapsed, closeMobile, syncViewport } =
   useSidebar();
 
-// Resolved once during setup so the dynamic <component :is> below can switch
-// between a real link and a plain span. Calling resolveComponent inline in the
-// template fails to resolve.
-const NuxtLinkComponent = resolveComponent('NuxtLink');
+// Nuxt auto-imports NuxtLink in templates
 
 interface NavChild {
   name: string;
@@ -56,6 +53,11 @@ const groups: NavGroup[] = [
     icon: 'lucide:boxes',
     children: [
       { name: 'Inventory', href: '/inventory', icon: 'lucide:boxes' },
+      {
+        name: 'Raw Materials',
+        href: '/raw-materials',
+        icon: 'lucide:package-open',
+      },
       { name: 'Movements', href: '/movements', icon: 'lucide:arrow-left-right' },
       { name: 'Suppliers', href: '/suppliers', icon: 'lucide:truck' },
     ],
@@ -65,8 +67,8 @@ const groups: NavGroup[] = [
     label: 'Sales',
     icon: 'lucide:shopping-bag',
     children: [
-      { name: 'Orders', href: '/orders', icon: 'lucide:shopping-bag', hiddenUntilData: true },
-      { name: 'Customers', href: '/customers', icon: 'lucide:users', hiddenUntilData: true },
+      { name: 'Orders', href: '/orders', icon: 'lucide:shopping-bag' },
+      { name: 'Customers', href: '/customers', icon: 'lucide:users' },
     ],
   },
   {
@@ -325,26 +327,24 @@ async function handleLogout() {
           </button>
 
           <div v-show="isOpen(group.key)" class="mt-1 space-y-0.5">
-            <component
-              :is="isPending(child.href) ? 'span' : NuxtLinkComponent"
+            <NuxtLink
               v-for="child in group.children"
-:to="isPending(child.href) ? undefined : child.href"
-        :key="child.href"
-        class="group ml-3 flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-150"
-        :class="[
-          isActive(child.href)
-            ? 'bg-white/[0.06] text-white'
-            : 'text-gray-600 hover:bg-white/[0.04] hover:text-white',
-          isPending(child.href) ? 'cursor-default opacity-60' : 'cursor-pointer',
-        ]"
-        @click="closeMobile"
+              :key="child.href"
+              :to="child.href"
+              class="group ml-3 flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-150 cursor-pointer"
+              :class="[
+                isActive(child.href)
+                  ? 'bg-white/[0.06] text-white'
+                  : 'text-gray-600 hover:bg-white/[0.04] hover:text-white',
+              ]"
+              @click="closeMobile"
             >
               <span
                 class="h-1 w-1 shrink-0 rounded-full"
                 :class="isActive(child.href) ? 'bg-primary-400' : 'bg-gray-600'"
               />
               <span class="truncate">{{ child.name }}</span>
-            </component>
+            </NuxtLink>
           </div>
         </div>
       </template>
@@ -359,19 +359,14 @@ async function handleLogout() {
         :class="railCollapsed ? 'h-10 w-full justify-center' : 'gap-3 px-3 py-2'"
       >
         <Icon name="lucide:bell" class="h-4 w-4 shrink-0 text-gray-500" />
-        <template v-if="!railCollapsed">
-          <span class="flex-1">Notifications</span>
-          <span
-            v-if="unreadCount > 0"
-            class="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-background"
-          >
-            {{ unreadCount > 9 ? '9+' : unreadCount }}
-          </span>
-        </template>
+        <span class="flex-1" :class="{ 'sr-only': railCollapsed }">Notifications</span>
         <span
-          v-else-if="unreadCount > 0"
-          class="absolute right-2 mt-[-18px] h-2 w-2 rounded-full bg-primary-400"
-        />
+          v-if="unreadCount > 0"
+          class="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-background"
+          :class="railCollapsed ? 'absolute right-2 mt-[-18px] h-2 w-2 p-0' : ''"
+        >
+          <span :class="{ 'sr-only': railCollapsed }">{{ unreadCount > 9 ? '9+' : unreadCount }}</span>
+        </span>
       </NuxtLink>
 
       <a
@@ -381,7 +376,7 @@ async function handleLogout() {
         :class="railCollapsed ? 'h-10 w-full justify-center' : 'gap-3 px-3 py-2'"
       >
         <Icon name="lucide:circle-question-mark" class="h-4 w-4 shrink-0 text-gray-500" />
-        <span v-if="!railCollapsed">Help &amp; Support</span>
+        <span :class="{ 'sr-only': railCollapsed }">Help &amp; Support</span>
       </a>
 
       <!-- User: collapsed rail shows an avatar that must confirm before signing

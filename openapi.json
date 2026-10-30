@@ -206,7 +206,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -231,7 +231,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -256,7 +256,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -281,7 +281,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -306,7 +306,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -331,7 +331,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -356,7 +356,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -381,55 +381,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/categories/:id": {
-      "delete": {
-        "summary": "DELETE /api/categories/:id",
-        "tags": [
-          "categories"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      },
-      "put": {
-        "summary": "PUT /api/categories/:id",
-        "tags": [
-          "categories"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -454,7 +406,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -477,7 +429,256 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/categories/:id": {
+      "delete": {
+        "summary": "DELETE /api/categories/:id",
+        "tags": [
+          "categories"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "put": {
+        "summary": "PUT /api/categories/:id",
+        "tags": [
+          "categories"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/customers": {
+      "get": {
+        "summary": "GET /api/customers",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "post": {
+        "summary": "POST /api/customers",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "409": {
+            "description": "Conflict — customer already exists"
+          }
+        }
+      }
+    },
+    "/api/customers/:id": {
+      "get": {
+        "summary": "GET /api/customers/{id}",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "put": {
+        "summary": "PUT /api/customers/{id}",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict — stock or uniqueness constraint"
+          }
+        }
+      }
+    },
+    "/api/customers/:id/addresses": {
+      "get": {
+        "summary": "GET /api/customers/{id}/addresses",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "post": {
+        "summary": "POST /api/customers/{id}/addresses",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/customers/:id/addresses/:addressId": {
+      "put": {
+        "summary": "PUT /api/customers/{id}/addresses/{addressId}",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "delete": {
+        "summary": "DELETE /api/customers/{id}/addresses/{addressId}",
+        "tags": [
+          "customers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -502,7 +703,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -527,7 +728,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -552,130 +753,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/media/:id/purge": {
-      "post": {
-        "summary": "POST /api/media/:id/purge",
-        "tags": [
-          "media"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/media/:id/restore": {
-      "post": {
-        "summary": "POST /api/media/:id/restore",
-        "tags": [
-          "media"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/media/:id": {
-      "delete": {
-        "summary": "DELETE /api/media/:id",
-        "tags": [
-          "media"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      },
-      "patch": {
-        "summary": "PATCH /api/media/:id",
-        "tags": [
-          "media"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/media/file/:id": {
-      "get": {
-        "summary": "GET /api/media/file/:id",
-        "tags": [
-          "media"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -700,7 +778,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -723,7 +801,130 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/media/:id": {
+      "delete": {
+        "summary": "DELETE /api/media/:id",
+        "tags": [
+          "media"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "patch": {
+        "summary": "PATCH /api/media/:id",
+        "tags": [
+          "media"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/media/:id/purge": {
+      "post": {
+        "summary": "POST /api/media/:id/purge",
+        "tags": [
+          "media"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/media/:id/restore": {
+      "post": {
+        "summary": "POST /api/media/:id/restore",
+        "tags": [
+          "media"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/media/file/:id": {
+      "get": {
+        "summary": "GET /api/media/file/:id",
+        "tags": [
+          "media"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -748,7 +949,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -773,7 +974,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -828,7 +1029,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -851,7 +1052,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -865,18 +1066,18 @@
         }
       }
     },
-    "/api/products/:id/price-history": {
+    "/api/orders": {
       "get": {
-        "summary": "GET /api/products/:id/price-history",
+        "summary": "GET /api/orders",
         "tags": [
-          "products"
+          "orders"
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -888,20 +1089,49 @@
             "description": "Not found"
           }
         }
+      },
+      "post": {
+        "summary": "POST /api/orders",
+        "tags": [
+          "orders"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict — stock or uniqueness constraint"
+          }
+        }
       }
     },
-    "/api/products/:id/suppliers/:supplierId": {
-      "delete": {
-        "summary": "DELETE /api/products/:id/suppliers/:supplierId",
+    "/api/orders/:id": {
+      "get": {
+        "summary": "GET /api/orders/{id}",
         "tags": [
-          "products"
+          "orders"
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -915,7 +1145,35 @@
         }
       },
       "put": {
-        "summary": "PUT /api/products/:id/suppliers/:supplierId",
+        "summary": "PUT /api/orders/{id}",
+        "tags": [
+          "orders"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict — stock or uniqueness constraint"
+          }
+        }
+      }
+    },
+    "/api/products": {
+      "get": {
+        "summary": "GET /api/products",
         "tags": [
           "products"
         ],
@@ -924,7 +1182,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -936,11 +1194,9 @@
             "description": "Not found"
           }
         }
-      }
-    },
-    "/api/products/:id/suppliers": {
+      },
       "post": {
-        "summary": "POST /api/products/:id/suppliers",
+        "summary": "POST /api/products",
         "tags": [
           "products"
         ],
@@ -949,57 +1205,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/products/:id/variant-suppliers": {
-      "post": {
-        "summary": "POST /api/products/:id/variant-suppliers",
-        "tags": [
-          "products"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/products/:id/variants/:variantId": {
-      "put": {
-        "summary": "PUT /api/products/:id/variants/:variantId",
-        "tags": [
-          "products"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1024,7 +1230,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1047,7 +1253,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1070,7 +1276,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1084,9 +1290,9 @@
         }
       }
     },
-    "/api/products": {
+    "/api/products/:id/price-history": {
       "get": {
-        "summary": "GET /api/products",
+        "summary": "GET /api/products/:id/price-history",
         "tags": [
           "products"
         ],
@@ -1095,7 +1301,57 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/products/:id/suppliers": {
+      "post": {
+        "summary": "POST /api/products/:id/suppliers",
+        "tags": [
+          "products"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/products/:id/suppliers/:supplierId": {
+      "delete": {
+        "summary": "DELETE /api/products/:id/suppliers/:supplierId",
+        "tags": [
+          "products"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1108,8 +1364,8 @@
           }
         }
       },
-      "post": {
-        "summary": "POST /api/products",
+      "put": {
+        "summary": "PUT /api/products/:id/suppliers/:supplierId",
         "tags": [
           "products"
         ],
@@ -1118,7 +1374,57 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/products/:id/variant-suppliers": {
+      "post": {
+        "summary": "POST /api/products/:id/variant-suppliers",
+        "tags": [
+          "products"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/products/:id/variants/:variantId": {
+      "put": {
+        "summary": "PUT /api/products/:id/variants/:variantId",
+        "tags": [
+          "products"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1143,7 +1449,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1168,7 +1474,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1191,55 +1497,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/suppliers/:id": {
-      "delete": {
-        "summary": "DELETE /api/suppliers/:id",
-        "tags": [
-          "suppliers"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      },
-      "put": {
-        "summary": "PUT /api/suppliers/:id",
-        "tags": [
-          "suppliers"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1264,7 +1522,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1287,7 +1545,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1301,18 +1559,18 @@
         }
       }
     },
-    "/api/taxes/:id": {
+    "/api/suppliers/:id": {
       "delete": {
-        "summary": "DELETE /api/taxes/:id",
+        "summary": "DELETE /api/suppliers/:id",
         "tags": [
-          "taxes"
+          "suppliers"
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1326,112 +1584,16 @@
         }
       },
       "put": {
-        "summary": "PUT /api/taxes/:id",
+        "summary": "PUT /api/suppliers/:id",
         "tags": [
-          "taxes"
+          "suppliers"
         ],
         "responses": {
           "200": {
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/taxes": {
-      "get": {
-        "summary": "GET /api/taxes",
-        "tags": [
-          "taxes"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      },
-      "post": {
-        "summary": "POST /api/taxes",
-        "tags": [
-          "taxes"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      }
-    },
-    "/api/users/:id": {
-      "delete": {
-        "summary": "DELETE /api/users/:id",
-        "tags": [
-          "users"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Forbidden for this role"
-          },
-          "404": {
-            "description": "Not found"
-          }
-        }
-      },
-      "put": {
-        "summary": "PUT /api/users/:id",
-        "tags": [
-          "users"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1456,7 +1618,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1479,7 +1641,7 @@
             "description": "Success"
           },
           "400": {
-            "description": "Bad request \u2014 validation failed"
+            "description": "Bad request — validation failed"
           },
           "401": {
             "description": "Authentication required"
@@ -1489,6 +1651,82 @@
           },
           "404": {
             "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/users/:id": {
+      "delete": {
+        "summary": "DELETE /api/users/:id",
+        "tags": [
+          "users"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      },
+      "put": {
+        "summary": "PUT /api/users/:id",
+        "tags": [
+          "users"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/movements/stock-count": {
+      "post": {
+        "summary": "POST /api/movements/stock-count",
+        "tags": [
+          "movements"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Bad request — validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden for this role"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Conflict — stock changed while counting"
           }
         }
       }

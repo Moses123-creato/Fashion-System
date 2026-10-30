@@ -683,3 +683,279 @@ Repeated 5 times -> 5 passed, 0 failed
   fixed sites are marked; new ones need the same care.
 - ⚠️ **A cache column and a ledger must agree.** Assert it — `INV-X-010` now
   does, and it immediately caught 12 rows that had been wrong all along.
+
+# 017 — Tax removal: a table rebuild would have cascade-deleted child rows
+
+## Error
+
+Removing the `taxes` table requires rebuilding `products` and `product_variants`
+without their `tax_id` columns. SQLite cannot drop a column that a foreign key
+points at, so the rebuild pattern is: create the new table, copy the rows, drop
+the old table, rename the new one.
+
+The first draft of `0007_remove_tax.sql` wrapped the rebuild in
+`PRAGMA defer_foreign_keys = ON` and dropped the old tables. On a copy of the
+live database **with foreign keys enabled** (production D1's default):
+
+```
+products       12 -> 12   OK
+variants        2 -> 0    LOST
+stock_movements 21 -> 0   LOST
+product_media   7 -> 0    LOST
+```
+
+The data looked fine on the local dev database because foreign keys are **OFF**
+there by default. Production would have silently destroyed the ledger.
+
+## Debug
+
+`PRAGMA defer_foreign_keys` defers *checking* constraints until commit. It does
+**not** disable `ON DELETE CASCADE` actions — those still fire immediately when
+the parent row is dropped. `PRAGMA foreign_keys = OFF` does disable cascades, but
+it is a no-op inside a transaction, and NuxtHub applies migrations with
+`db.batch(...)` (one transaction). So neither pragma is a safe escape hatch.
+
+The cascade graph:
+
+- `products` → `product_variants`, `product_media`, `media_blobs`,
+  `stock_movements`, `supplier_prices`, `supplier_price_history`,
+  `selling_price_history`, `variant_supplier_exclusions`
+- `product_variants` → `selling_price_history`, `variant_supplier_exclusions`
+
+Dropping `products` first therefore takes the entire catalogue with it.
+
+## Solution
+
+Migration `0007_remove_tax` now snapshots and restores:
+
+1. Copy every child table into `_tax_rm_bak_*` tables.
+2. Rebuild `products` **first**, then `product_variants` (parent before child, so
+   no live FK points at a table being dropped).
+3. Delete the child rows that were cascaded away.
+4. Restore every child table from its snapshot.
+5. Drop the snapshots.
+6. Drop `taxes`.
+
+The whole migration runs in NuxtHub's single `db.batch` transaction, so a
+failure rolls back cleanly.
+
+## Verified
+
+Tested on two copies — foreign keys **ON** and **OFF**:
+
+```
+12 products · 2 variants · 21 movements · 7 media rows preserved exactly
+valuation 37,300,000 kobo / 912,000 milli — unchanged
+0 foreign-key violations · 0 leftover _tax_rm_bak_* tables
+13 tables, same columns and FKs as the intended schema
+```
+
+Applied to the live local DB with FKs ON; ledger and balances still agree.
+
+## Prevention
+
+- ⚠️ **Never rebuild a parent table in SQLite without checking what cascades.**
+  List the inbound FKs first (`PRAGMA foreign_key_list` on every table).
+- ⚠️ **Test migrations with foreign keys ON.** The local D1 has them OFF by
+  default; a migration that passes locally can still destroy production data.
+- ⚠️ **`defer_foreign_keys` is not "cascades off".** It only defers constraint
+  checks. Use snapshot/restore when children must survive a parent rebuild.
+
+# 018 — D1 rejected a Date object inside a raw SQL template
+
+**Area:** Database / Sales
+**Severity:** High — every order creation failed
+**Status:** RESOLVED
+
+## Error
+
+`POST /api/orders` returned 500 on the first paid order:
+
+```
+D1_TYPE_ERROR: Type 'object' not supported for value
+'Sun Oct 25 2026 13:38:26 GMT+0100 (West Africa Standard Time)'
+```
+
+## Debug
+
+`customers.first_order_at` is an INTEGER timestamp. The first-order aggregate was
+written with Drizzle's `sql` template:
+
+```ts
+firstOrderAt: sql`COALESCE(${tables.customers.firstOrderAt}, ${now})`
+```
+
+Drizzle's custom column types encode values only when they pass through the
+query builder's normal value path. A value interpolated into a `sql` template is
+bound raw, so the `Date` reached D1 unchanged. D1 accepts strings, numbers, null
+and booleans — not objects.
+
+## Solution
+
+Pass unix seconds explicitly whenever a `Date` goes into raw SQL:
+
+```ts
+const nowSeconds = Math.floor(now.getTime() / 1000)
+firstOrderAt: sql`COALESCE(${tables.customers.firstOrderAt}, ${nowSeconds})`
+```
+
+The same rule applies to every `DEFAULT`/`COALESCE`/arithmetic site that bypasses
+the typed insert path.
+
+## Verified
+
+Order creation succeeded after the fix; stock moved 10 → 8 and the customer
+aggregate was written. A retry with the same `externalId` returned the existing
+order and did **not** deduct stock again.
+
+## Prevention
+
+- ⚠️ **Raw SQL bypasses unit and timestamp encoders.** Pass numbers/strings, not
+  `Date`, and divide money/quantity back out when reading aggregates.
+- Temporary debug `console.log` statements were removed after verification.
+
+---
+
+# 019 — `openapi.json` still listed the deleted tax routes
+
+**Area:** API contract / Tooling
+**Severity:** Medium — contract drift, not runtime
+**Status:** RESOLVED
+
+## Error
+
+`npm run test:openapi-sync` reported 11 missing sales operations **and** 4 extra
+tax operations. The tax removal (017) deleted the routes but not the hand-written
+spec.
+
+## Solution
+
+Removed `/api/taxes` and `/api/taxes/{id}` from `openapi.json` and added the 11
+B4 operations under `customers`, `orders` and address tags.
+
+## Verified
+
+`npm run test:openapi-sync` now reports a matching route table.
+
+## Prevention
+
+- Run `npm run test:openapi-sync` after **any** route file is added, renamed or
+  deleted. A stale spec is worse than no spec — schemathesis would fuzz routes
+  that no longer exist.
+
+---
+
+# 020 — Two simultaneous `PUT paid` requests could leave a paid order with no stock deducted
+
+**Area:** Sales / Orders / Concurrency
+**Severity:** Critical — a paid order could consume no stock, or the loser could restore the winner's deduction
+**Status:** RESOLVED
+
+## Error
+
+Two parallel `PUT /api/orders/:id {"status":"paid"}` calls with the same payment
+reference both read the order as `draft`. Both posted an `out` movement, then the
+unique `payments.reference` index failed one batch. The loser's compensation
+restored a unit, leaving a `paid` order and a net-zero stock ledger:
+
+```
+stock 5 → 3 → 5, order paid, one payment, two out + two return movements
+```
+
+A second request also surfaced the raw `D1_ERROR: UNIQUE constraint failed`
+instead of a client error.
+
+## Root cause
+
+`postOrderStock` checks for an existing `out` movement and then deducts — a
+check-then-act sequence. D1 serialises writes, but both requests can pass the
+check before either commits. The order update had no status guard either.
+
+## Solution
+
+The paid transition now takes an atomic claim before touching stock:
+
+```ts
+const claim = await db
+  .update(tables.orders)
+  .set({ status: 'payment_review', updatedAt: now })
+  .where(and(eq(tables.orders.id, order.id), eq(tables.orders.status, order.status)))
+  .returning({ id: tables.orders.id })
+
+if (!claim.length) throw createError({ statusCode: 409, ... })
+```
+
+Only the winner posts stock and writes the payment. A stock failure or a failed
+final batch restores the previous status, so the order never sticks in
+`payment_review`. The final order update is also guarded by
+`status = 'payment_review'`.
+
+Payment creation now rejects a non-succeeded status (400) and an amount that
+does not match the order total (409) **before** an order is written. A payment
+reference that loses a cross-order race is translated from the raw
+`UNIQUE constraint failed` error into a 409.
+
+## Verified
+
+- Two parallel `PUT paid` requests with one reference: one **200**, one **409**,
+  one `out` movement, one payment, stock 5 → 4.
+- A repeated sequential `PUT paid` returned 200 and did not deduct again.
+- `qty 999` payment attempt: **409**, order reverted to `draft`, no payment,
+  stock unchanged.
+- Failed payment status: **400** and no customer or order created.
+- Mismatched payment amount: **409** with `expected`/`received` and no order
+  created.
+
+## Prevention
+
+- ⚠️ **Never use check-then-act for a one-shot side effect on D1.** Claim the
+  row with a conditional `UPDATE … WHERE status = ? RETURNING`, then do the
+  effect.
+- Any compensation path must restore the previous status as well as stock, or a
+  failed payment leaves the order uneditable.
+- Add the parallel-request case to `INT-ORDER-002`; a sequential retry alone does
+  not prove exactly-once.
+
+---
+
+# 021 — Staff customer search could confirm a hidden email or phone
+
+**Area:** Customers / PII / Search
+**Severity:** Medium — a `member` could use the search box as a contact-detail oracle
+**Status:** RESOLVED
+
+## Error
+
+`GET /api/customers?search=draft@example.com` as a `member` matched the customer
+whose email was correctly omitted from the response. The same applied to a
+guessed phone number. The payload hid the value, but the result count and row
+identity still confirmed it.
+
+## Root cause
+
+`server/api/customers/index.get.ts` built one search haystack from `name`,
+`email` and `phone` for every role, then projected the contact fields away for
+members. Filtering on a hidden column leaks the column.
+
+## Solution
+
+The haystack is now role-aware and derived from the same visibility decision as
+the response:
+
+- `admin`: `name`, `email`, `phone`, `city`
+- `member`: `name` only
+
+## Verified
+
+- Member searching `draft@example.com`: **0 results**.
+- Admin searching the same value: **1 result**.
+- Member response keys remain `id`, `name`, `orderCount`, `totalSpent`,
+  `firstOrderAt`, `lastOrderAt`, `segment` — no contact keys.
+- Member `PUT /api/customers/:id`: **403**.
+
+## Prevention
+
+- Never filter, sort or count on a field the response hides. Build search from
+  the projected fields, not the full row.
+- Add a negative test for every hidden PII field: searching its exact value as a
+  `member` must return zero.

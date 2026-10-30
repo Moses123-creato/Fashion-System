@@ -1,5 +1,4 @@
 import {
-  taxes,
   categories,
   suppliers,
   products,
@@ -53,7 +52,6 @@ export default defineEventHandler(async (event) => {
   await db.delete(products);
   await db.delete(suppliers);
   await db.delete(categories);
-  await db.delete(taxes);
 
   return {
     success: true,

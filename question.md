@@ -49,7 +49,9 @@ many clients. Product name is always "Stockflow"; the client's name is data.
 **Why:** client sells to Nigeria, UK, US. A single currency column cannot represent
 that.
 
-**Status:** 🟡 SPEC ONLY — `orders` table does not exist yet.
+**Status:** 🟡 **PARTIAL** — `orders.currency` and `payments.currency` exist
+(default `NGN`), but checkout still charges in NGN only. No FX conversion or
+per-currency price table yet.
 
 ---
 
@@ -422,6 +424,10 @@ private repos.
 ---
 
 ## H. Open — Not Yet Asked or Answered
+
+> **Superseded 2026-10-17.** These questions were answered later in this file;
+> see **“Storefront & sales decisions”** and **J6**. The table is kept for
+> history and must not be read as current.
 
 | # | Question | Blocks |
 |---|----------|--------|
@@ -875,8 +881,8 @@ exist. `/inventory` shows stock status instead, and nothing pretends to reorder.
 **Q: Analytics layout?**
 **A: One page, three tabs.** `/analytics/sales`, `/analytics/inventory` and
 `/analytics/products` were three nav entries for one idea. Replaced with a single
-`/analytics` route containing **Sales / Orders / Inventory** tabs. Only Inventory
-has real figures today — Sales and Orders need the `orders` table (B4).
+`/analytics` route containing **Sales / Orders / Inventory** tabs. All three now
+read real data — B4 landed 2026-10-25.
 
 ---
 
@@ -958,7 +964,7 @@ anything to do with the stockflow... It's just the client and the staff."*
 ### What "input" vs "edit" means — this is the part that needs spelling out
 
 **Staff CAN do (input):**
-- create a product, category, supplier, tax
+- create a product, category or supplier
 - record a stock movement (in / out)
 - upload a photo or video
 - create a customer
@@ -979,9 +985,9 @@ The rule must be **"staff can create, and can edit what she created"** — not
 tiers — `admin` (everything) and `member`/`viewer` (all writes / no writes).
 A three-tier model is a real change to `server/middleware/auth.ts`.
 
-⚠️ **No customers table exists yet** (`customers`, `orders`, `order_items` are
-all absent). So the PII rule for customers is a decision to bake into the B4
-schema, not something to fix in existing code.
+⚠️ **Historical note (resolved 2026-10-25):** this decision was made before B4,
+when `customers`, `orders` and `order_items` did not exist. The PII rule was
+designed into the B4 schema and is now enforced by the customers APIs.
 
 ---
 
@@ -1023,9 +1029,9 @@ NOT their phone, email, or address.**
 | Email | ✅ | ❌ |
 | Address | ✅ | ❌ |
 
-**This is a schema and API rule, not a middleware rule** — because the
-`customers` table does not exist yet. It must be built into phase **B4** from
-the start, and enforced by the endpoint that returns customer records.
+**This is a schema and API rule, not a middleware rule.** It was built into
+phase **B4** from the start and is enforced by every endpoint that returns
+customer records. Verified 2026-10-25 with a real `member` session.
 
 ⚠️ **How it will be enforced:** the customers list endpoint returns a
 **projected** customer object for a `member` caller — name, order count, total
@@ -1035,6 +1041,28 @@ spent, last order — and omits `phone`, `email` and `address` entirely
 ⚠️ **Why "absent" and not "blank":** a blank phone number is indistinguishable
 from "we do not have a phone number", and would leak the fact that the field
 was redacted. Absent is unambiguous.
+
+---
+
+## Tax — REMOVED (2026-10-23)
+
+**Decision:** tax is not part of the product. The client is Nigerian and does not
+charge or track tax, so the feature was removed rather than left switched off.
+
+| Removed | Detail |
+|---|---|
+| `taxes` table | Dropped in migration `0007_remove_tax`; both `tax_id` columns dropped |
+| API | `GET/POST /api/taxes`, `PUT/DELETE /api/taxes/:id` deleted |
+| UI | `/taxes` page and the Settings "Tax Rules" card deleted |
+| Product forms | Tax selectors removed from product and variant create/edit |
+
+**Data preservation:** the migration snapshots every child table before the
+rebuild and restores it afterwards. Verified with foreign keys **ON** and **OFF**:
+12 products, 2 variants, 21 movements, 7 media rows, valuation unchanged.
+
+⚠️ **The manifest was updated too** — the tax entity, two invariants, four API
+routes and the `/taxes` screen are gone. `npm run test:manifest` now reports
+**70 invariants, 0 open questions** after the B4 sales additions.
 
 ---
 

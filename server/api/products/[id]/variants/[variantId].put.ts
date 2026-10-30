@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { assertProductNumbers, ValidationError, coerceNumber } from '~~/server/utils/numbers';
+import { applyStockChange } from '~~/server/utils/stock';
 
 export default defineEventHandler(async (event) => {
   const db = useDB();
@@ -15,6 +16,7 @@ export default defineEventHandler(async (event) => {
     }
     throw error;
   }
+
   if (!productId || !variantId) {
     throw createError({
       statusCode: 400,
@@ -33,7 +35,12 @@ export default defineEventHandler(async (event) => {
     });
   }
 
-  const updated = await db
+  const quantity = coerceNumber(body.stockQuantity, existing.stockQuantity ?? 0);
+  if (quantity < 0) {
+    throw createError({ statusCode: 400, message: 'Stock cannot be negative' });
+  }
+
+  await db
     .update(tables.productVariants)
     .set({
       name: body.name,
@@ -42,14 +49,24 @@ export default defineEventHandler(async (event) => {
       costPrice: coerceNumber(body.costPrice, 0),
       marginPercent: coerceNumber(body.marginPercent, 30),
       price: coerceNumber(body.price, 0),
-      taxId: body.taxId || null,
-      stockQuantity: coerceNumber(body.stockQuantity, 0),
       stockMin: coerceNumber(body.stockMin, 0),
       supplierId: body.supplierId || null,
       updatedAt: new Date(),
     })
-    .where(eq(tables.productVariants.id, variantId))
-    .returning();
+    .where(eq(tables.productVariants.id, variantId));
 
-  return updated[0];
+  const delta = Math.round((quantity - (existing.stockQuantity ?? 0)) * 1000) / 1000;
+  if (delta !== 0) {
+    await applyStockChange(db, {
+      productId,
+      variantId,
+      type: delta > 0 ? 'in' : 'out',
+      quantity: Math.abs(delta),
+      reason: 'Variant stock adjusted',
+    });
+  }
+
+  return db.query.productVariants.findFirst({
+    where: eq(tables.productVariants.id, variantId),
+  });
 });

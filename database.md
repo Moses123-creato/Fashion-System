@@ -117,12 +117,13 @@ Client C  ──▶  wrangler.toml: database_id = d1-cc33
 
 ---
 
-## 5. Current Schema — 13 Tables
+## 5. Current Schema — 21 Tables
 
 | Table | Columns | FKs | Purpose |
 |---|---|---|---|
-| `products` | 20 | 3 | Main catalogue. Has `product_type` since migration 0001 |
-| `product_variants` | 15 | 3 | Sizes and colours. Own stock and price |
+| `products` | 19 | 2 | Main catalogue. Has `product_type` since migration 0001 |
+| `product_variants` | 14 | 2 | Sizes and colours. Own stock and price |
+| `product_media` | 13 | 1 | Photo/video metadata, visibility, soft delete |
 | `stock_movements` | 12 | 3 | **The stock ledger. Sole source of truth** |
 | `suppliers` | 12 | 0 | Supplier records |
 | `supplier_prices` | 11 | 2 | Supplier-specific pricing |
@@ -130,20 +131,29 @@ Client C  ──▶  wrangler.toml: database_id = d1-cc33
 | `settings` | 8 | 0 | **Exactly one row.** `business_name`, currency, margins |
 | `users` | 8 | 0 | Roles: admin / member / viewer |
 | `selling_price_history` | 6 | 2 | Price change audit |
-| `taxes` | 6 | 0 | Tax rates |
 | `supplier_price_history` | 5 | 1 | Price audit |
 | `variant_supplier_exclusions` | 4 | 2 | Supplier restrictions |
-| `sqlite_sequence` | 2 | 0 | SQLite internal |
+| `media_blobs` | 4 | 1 | Image/video bytes. Demo-grade until R2 |
+| `customers` | 12 | 0 | Buyer record + order aggregates. PII projected by API |
+| `addresses` | 11 | 1 | Delivery addresses; one default per customer |
+| `orders` | 23 | 3 | Header, totals, status, payment status |
+| `order_items` | 14 | 3 | Line snapshots — name, SKU, catalogue price, charged price, override reason |
+| `payments` | 12 | 2 | Provider reference, amount and status |
+| `returns` | 8 | 2 | Return header (table only, no API yet) |
+| `return_items` | 6 | 2 | Returned quantity + restock flag |
+| `discounts` | 13 | 0 | Coupon codes (table only, no API yet) |
 
 ### 5.1 Key Structural Facts
 
 | Fact | Detail |
 |---|---|
-| `stock_movements` types | `in`, `out`, `adjustment` |
-| Movement quantity | **Can be negative** — an OUT of 6 stores `-6` |
-| Stock quantity | Integer. ⚠️ **Cannot store 3.5 yards** — see §6 |
+| `stock_movements` types | `in`, `out`, `adjustment`, `transfer`, `return` |
+| Movement quantity | **Can be negative** — an OUT of 6 stores `-6000` milli-units |
+| Stock quantity | Integer **milli-units** — 3.5 yards stores `3500` |
+| Variant stock ownership | Migration `0009` moved parent stock to the first variant and zeroed the parent; effective stock sums variants first, then falls back to the parent |
+| Manual-order audit | Migration `0010` adds `order_items.list_unit_price_minor` (catalogue price at sale) and `order_items.price_override_reason` (why the charged price differs) |
 | Timestamps | Stored as **integer seconds**, not milliseconds |
-| Money | `real` (float). ⚠️ See §6 |
+| Money | Integer **kobo** via the `money()` column type |
 | Settings rows | Exactly 1, `id = 1` |
 
 ---
@@ -179,8 +189,9 @@ products.selling_price REAL
 Floating point cannot represent currency exactly. For an inventory app that is tolerable;
 for a payment ledger it is not.
 
-⚠️ `Specs/backend/web-to-inventory-sync.md` already requires **integer minor units**
-(kobo) for `orders`. `products` has not been changed — legacy column.
+✅ **Resolved by migration `0005_exact_units`.** Money and quantity are now
+integer kobo / milli-units everywhere, including `orders` and `order_items`. The
+old `REAL` note below is kept only as history.
 
 ---
 
@@ -191,6 +202,11 @@ for a payment ledger it is not.
 ```
 migrations/0000_ancient_stellaris.sql          ← initial, 14 statements
 migrations/0001_brainy_jack_power.sql           ← added product_type
+...
+migrations/0007_remove_tax.sql                  ← dropped taxes + tax_id
+migrations/0008_sales_structure.sql             ← customers, orders, payments, …
+migrations/0009_variant_stock_ownership.sql     ← moved parent stock to first variant
+migrations/0010_manual_price_override.sql       ← manual order price audit fields
 ```
 
 ⚠️ **Two folders exist.** See `Debug/backend.md` 008.
@@ -218,8 +234,10 @@ With one database per client, migration 0001 must reach **every** database:
 | **Track applied migrations per client** | Needs a small admin table |
 | Re-run all migrations on each deploy | ⚠️ Must be idempotent |
 
-⚠️ **The journal currently tracks only the global `0000`.** A per-client applied-migration
-record does not exist yet. This is the main piece of work in making Option 1 safe.
+✅ **The root and runtime journals now both track `0000–0010`.** The root snapshots
+still cover only `0000–0003`, so `npm run db:generate` would produce incorrect SQL;
+do not run it until the snapshots are rebuilt. The runtime migrations in
+`server/database/migrations/` are the canonical, complete set.
 
 ---
 

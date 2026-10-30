@@ -34,14 +34,6 @@ export default defineEventHandler(async (event) => {
       created_at integer,
       updated_at integer
     )`,
-    `CREATE TABLE IF NOT EXISTS taxes (
-      id text PRIMARY KEY NOT NULL,
-      name text NOT NULL,
-      rate real NOT NULL,
-      is_default integer DEFAULT 0,
-      created_at integer,
-      updated_at integer
-    )`,
     `CREATE TABLE IF NOT EXISTS suppliers (
       id text PRIMARY KEY NOT NULL,
       name text NOT NULL,
@@ -76,7 +68,6 @@ export default defineEventHandler(async (event) => {
       cost_price real DEFAULT 0,
       selling_price real DEFAULT 0,
       margin_percent real DEFAULT 30,
-      tax_id text,
       stock_quantity integer DEFAULT 0,
       stock_min integer DEFAULT 0,
       stock_max integer,
@@ -87,7 +78,6 @@ export default defineEventHandler(async (event) => {
       created_at integer,
       updated_at integer,
       FOREIGN KEY (category_id) REFERENCES categories(id) ON UPDATE no action ON DELETE no action,
-      FOREIGN KEY (tax_id) REFERENCES taxes(id) ON UPDATE no action ON DELETE no action,
       FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON UPDATE no action ON DELETE no action
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS products_sku_unique ON products (sku)`,
@@ -100,7 +90,6 @@ export default defineEventHandler(async (event) => {
       cost_price real DEFAULT 0,
       margin_percent real DEFAULT 30,
       price real DEFAULT 0,
-      tax_id text,
       stock_quantity integer DEFAULT 0,
       stock_min integer DEFAULT 0,
       stock_max integer,
@@ -108,7 +97,6 @@ export default defineEventHandler(async (event) => {
       created_at integer,
       updated_at integer,
       FOREIGN KEY (product_id) REFERENCES products(id) ON UPDATE no action ON DELETE cascade,
-      FOREIGN KEY (tax_id) REFERENCES taxes(id) ON UPDATE no action ON DELETE no action,
       FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON UPDATE no action ON DELETE no action
     )`,
     `CREATE TABLE IF NOT EXISTS stock_movements (
@@ -184,7 +172,6 @@ export default defineEventHandler(async (event) => {
   const alterStatements = [
     `ALTER TABLE product_variants ADD COLUMN barcode text`,
     `ALTER TABLE product_variants ADD COLUMN margin_percent real DEFAULT 30`,
-    `ALTER TABLE product_variants ADD COLUMN tax_id text REFERENCES taxes(id)`,
     `ALTER TABLE product_variants ADD COLUMN stock_max integer`,
     `ALTER TABLE product_variants ADD COLUMN supplier_id text REFERENCES suppliers(id)`,
     `ALTER TABLE supplier_prices ADD COLUMN purchase_url text`,

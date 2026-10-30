@@ -23,8 +23,7 @@ code changes or separate databases.
 
 - **Product Management** — Track products with SKU, barcode, variants, and categories
 - **Supplier Management** — Manage supplier information, contacts, and product associations
-- **Automatic Pricing** — Calculate selling prices from cost + margin with tax support
-- **Tax Configuration** — Multiple tax rates with default selection
+- **Automatic Pricing** — Calculate selling prices from cost + margin
 - **Stock Movements** — Full audit trail of inventory changes (in/out/adjustment)
 - **Price History** — Track price changes over time
 - **Low Stock Alerts** — Get notified when stock runs low
@@ -228,7 +227,6 @@ npx wrangler d1 execute stockflow-db --remote --file=migrations/XXXX_migration.s
 | `GET`    | `/api/suppliers`        | List all suppliers      |
 | `GET`    | `/api/movements`        | List stock movements    |
 | `POST`   | `/api/movements`        | Record a stock movement |
-| `GET`    | `/api/taxes`            | List tax rates          |
 | `GET`    | `/api/dashboard/stats`  | Dashboard statistics    |
 | `GET`    | `/api/dashboard/charts` | Chart data              |
 

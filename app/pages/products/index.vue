@@ -3,7 +3,6 @@ import type {
   Product,
   Category,
   Supplier,
-  Tax,
   ProductVariant as DBProductVariant,
 } from '~~/server/database/schema';
 
@@ -78,10 +77,13 @@ interface ProductVariant {
   id?: string;
   name: string;
   sku: string | null;
+  barcode?: string | null;
   price: number;
   stockQuantity: number | null;
   costPrice: number;
+  marginPercent?: number;
   stockMin: number | null;
+  supplierId?: string | null;
 }
 
 // Two-stage stock (spec 005). Raw materials are components consumed in
@@ -129,7 +131,6 @@ const form = reactive({
   costPrice: 0,
   marginPercent: 30,
   sellingPrice: 0,
-  taxId: '',
   stockQuantity: 0,
   stockMin: 0,
   unit: 'pieces',
@@ -150,7 +151,6 @@ watch(
 
 const { data: categories } = await useFetch<Category[]>('/api/categories');
 const { data: suppliers } = await useFetch<Supplier[]>('/api/suppliers');
-const { data: taxes } = await useFetch<Tax[]>('/api/taxes');
 
 watch([() => form.costPrice, () => form.marginPercent], ([cost, margin]) => {
   // Leave the field alone when either input is unusable, rather than writing 0.
@@ -178,7 +178,6 @@ function openEditModal(product: Product & { variants?: ProductVariant[] }) {
     costPrice: product.costPrice || 0,
     marginPercent: product.marginPercent || 30,
     sellingPrice: product.sellingPrice || 0,
-    taxId: product.taxId || '',
     stockQuantity: product.stockQuantity || 0,
     stockMin: product.stockMin || 0,
     unit: product.unit || 'pieces',
@@ -203,10 +202,13 @@ function openEditModal(product: Product & { variants?: ProductVariant[] }) {
         id: v.id,
         name: v.name,
         sku: v.sku || '',
+        barcode: v.barcode || '',
         price: v.price || 0,
         costPrice: v.costPrice || 0,
+        marginPercent: v.marginPercent ?? 30,
         stockQuantity: v.stockQuantity || 0,
         stockMin: v.stockMin || 0,
+        supplierId: v.supplierId || '',
       }));
     }
   } else {
@@ -227,8 +229,7 @@ function resetForm() {
     costPrice: 0,
     marginPercent: 30,
     sellingPrice: 0,
-    taxId: '',
-    stockQuantity: 0,
+      stockQuantity: 0,
     stockMin: 0,
     unit: 'pieces',
     productType: 'finished_good' as 'finished_good' | 'raw_material',
@@ -347,6 +348,8 @@ async function saveProduct() {
       }));
       // Ensure variants are included
       payload.variants = form.variants;
+      // Stock belongs to the variants; the parent has no opening balance.
+      payload.stockQuantity = 0;
     } else {
       payload.options = null;
       payload.variants = [];
@@ -426,6 +429,43 @@ function getMinStock(product: Product & { variants?: ProductVariant[] }) {
   return product.stockMin || 0;
 }
 
+function formatRange(values: number[]) {
+  if (values.length === 0) return '—';
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  return min === max
+    ? formatDecimal(min)
+    : `${formatDecimal(min)} – ${formatDecimal(max)}`;
+}
+
+function getCostDisplay(product: Product & { variants?: ProductVariant[] }) {
+  if (product.variants && product.variants.length > 0) {
+    return formatRange(product.variants.map((v) => v.costPrice || 0));
+  }
+  return formatDecimal(product.costPrice);
+}
+
+function getPriceDisplay(product: Product & { variants?: ProductVariant[] }) {
+  if (product.variants && product.variants.length > 0) {
+    return formatRange(product.variants.map((v) => v.price || 0));
+  }
+  return formatDecimal(product.sellingPrice);
+}
+
+function getStockValue(product: Product & { variants?: ProductVariant[] }) {
+  if (product.variants && product.variants.length > 0) {
+    return product.variants.reduce(
+      (sum, v) => sum + (v.costPrice || 0) * (v.stockQuantity || 0),
+      0
+    );
+  }
+  return (product.costPrice || 0) * (product.stockQuantity || 0);
+}
+
+function getVariantStockValue(variant: ProductVariant) {
+  return (variant.costPrice || 0) * (variant.stockQuantity || 0);
+}
+
 function hasProductVariants(
   product: Product & { variants?: ProductVariant[] }
 ) {
@@ -467,7 +507,6 @@ const variantForm = reactive({
   costPrice: 0,
   marginPercent: 30,
   price: 0,
-  taxId: '',
   stockQuantity: 0,
   stockMin: 0,
   supplierId: '',
@@ -497,7 +536,6 @@ function openVariantModal(
     costPrice: variant.costPrice || 0,
     marginPercent: (variant as any).marginPercent || 30,
     price: variant.price || 0,
-    taxId: (variant as any).taxId || '',
     stockQuantity: variant.stockQuantity || 0,
     stockMin: variant.stockMin || 0,
     supplierId: (variant as any).supplierId || '',
@@ -627,6 +665,12 @@ function getSupplierName(supplierId: string | null | undefined) {
                 Price
               </th>
               <th
+                class="h-9 px-4 text-xs font-semibold uppercase tracking-wide text-gray-500 text-right"
+                title="Stock value at cost"
+              >
+                Value
+              </th>
+              <th
                 class="h-9 px-4 text-xs font-semibold uppercase tracking-wide text-gray-500 w-20"
               ></th>
             </tr>
@@ -635,7 +679,7 @@ function getSupplierName(supplierId: string | null | undefined) {
           <tbody class="divide-y divide-gray-100 bg-surface">
             <!-- Loading State -->
             <tr v-if="pending">
-              <td colspan="8" class="h-32 text-center">
+              <td colspan="9" class="h-32 text-center">
                 <div class="flex flex-col items-center justify-center gap-3">
                   <Icon
                     name="lucide:loader-circle"
@@ -650,7 +694,7 @@ function getSupplierName(supplierId: string | null | undefined) {
 
             <!-- Empty State -->
             <tr v-else-if="!products?.length">
-              <td colspan="8" class="p-0">
+              <td colspan="9" class="p-0">
                 <div
                   class="flex flex-col items-center justify-center py-12 text-center bg-gray-50/30"
                 >
@@ -775,16 +819,24 @@ function getSupplierName(supplierId: string | null | undefined) {
                 <!-- Cost Price -->
                 <td class="h-10 px-4 py-2 text-right">
                   <span class="font-mono text-xs text-gray-500"
-                    >{{ formatDecimal(item.costPrice) }} {{ currencySymbol }}</span
+                    >{{ getCostDisplay(item) }} {{ currencySymbol }}</span
                   >
                 </td>
 
                 <!-- Selling Price -->
                 <td class="h-10 px-4 py-2 text-right">
                   <span class="font-mono text-sm font-semibold text-gray-900"
-                    >{{ formatDecimal(item.sellingPrice) }}
+                    >{{ getPriceDisplay(item) }}
                     {{ currencySymbol }}</span
                   >
+                </td>
+
+                <!-- Stock Value -->
+                <td class="h-10 px-4 py-2 text-right">
+                  <span class="font-mono text-sm font-medium text-gray-700">
+                    {{ formatDecimal(getStockValue(item)) }}
+                    {{ currencySymbol }}
+                  </span>
                 </td>
 
                 <!-- Actions -->
@@ -808,7 +860,7 @@ function getSupplierName(supplierId: string | null | undefined) {
 
               <!-- Expanded Variants Section -->
               <tr v-if="hasProductVariants(item) && isExpanded(item.id)">
-                <td colspan="8" class="p-0">
+                <td colspan="9" class="p-0">
                   <div class="bg-gray-50/80 border-t border-gray-100">
                     <table class="w-full">
                       <tbody class="divide-y divide-gray-100">
@@ -906,6 +958,14 @@ function getSupplierName(supplierId: string | null | undefined) {
                             >
                           </td>
 
+                          <!-- Variant Stock Value -->
+                          <td class="h-9 px-4 py-2 text-right">
+                            <span class="font-mono text-sm text-gray-700">
+                              {{ formatDecimal(getVariantStockValue(variant)) }}
+                              {{ currencySymbol }}
+                            </span>
+                          </td>
+
                           <!-- Edit action -->
                           <td class="h-9 px-4 py-2 w-20">
                             <div class="flex justify-end">
@@ -937,7 +997,7 @@ function getSupplierName(supplierId: string | null | undefined) {
       v-model:open="isVariantModalOpen"
       title="Edit Variant"
       :description="`Configure pricing, stock, and supplier for ${variantForm.name}`"
-      size="lg"
+      size="2xl"
     >
       <form id="variant-form" class="space-y-6" @submit.prevent="saveVariant">
         <!-- Identification -->
@@ -1014,21 +1074,6 @@ function getSupplierName(supplierId: string | null | undefined) {
 
             <div class="col-span-6">
               <label class="block text-sm font-medium text-gray-700 mb-1.5"
-                >Tax Rate</label
-              >
-              <select
-                v-model="variantForm.taxId"
-                class="block w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm h-9"
-              >
-                <option value="">No Tax (0%)</option>
-                <option v-for="tax in taxes" :key="tax.id" :value="tax.id">
-                  {{ tax.name }} ({{ tax.rate * 100 }}%)
-                </option>
-              </select>
-            </div>
-
-            <div class="col-span-6">
-              <label class="block text-sm font-medium text-gray-700 mb-1.5"
                 >Supplier</label
               >
               <select
@@ -1099,7 +1144,7 @@ function getSupplierName(supplierId: string | null | undefined) {
       v-model:open="isModalOpen"
       :title="editingProduct ? 'Edit Product' : 'New Product'"
       description="Fill in the details below to track this item in your inventory."
-      size="lg"
+      size="2xl"
     >
       <form id="product-form" class="space-y-6" @submit.prevent="saveProduct">
         <div>
@@ -1292,94 +1337,132 @@ function getSupplierName(supplierId: string | null | undefined) {
             </div>
 
             <!-- Variants List -->
-            <div
-              v-if="form.variants.length > 0"
-              class="border border-gray-200 rounded-lg overflow-hidden"
-            >
-              <table class="min-w-full divide-y divide-gray-200">
-                <thead class="bg-gray-50">
-                  <tr>
-                    <th
-                      scope="col"
-                      class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
-                    >
-                      Variant
-                    </th>
-                    <th
-                      scope="col"
-                      class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-24"
-                    >
-                      Price
-                    </th>
-                    <th
-                      scope="col"
-                      class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-24"
-                    >
-                      Stock
-                    </th>
-                    <th
-                      scope="col"
-                      class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-24"
-                    >
+            <div v-if="form.variants.length > 0" class="space-y-3">
+              <div
+                v-for="(variant, idx) in form.variants"
+                :key="variant.id || idx"
+                class="rounded-lg border border-gray-200 bg-gray-50/60 p-3 sm:p-4"
+              >
+                <div class="mb-3 flex items-center justify-between gap-3">
+                  <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span class="text-sm font-semibold text-gray-900">
+                      Variant {{ idx + 1 }}
+                    </span>
+                    <span class="text-xs text-gray-500">
+                      Stock and low-stock level are tracked per variant
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-500 hover:bg-red-50 hover:text-red-600"
+                    @click="removeVariant(idx)"
+                  >
+                    <Icon name="lucide:trash-2" class="h-3.5 w-3.5" />
+                    Remove
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-12 gap-3">
+                  <div class="col-span-12 sm:order-1 sm:col-span-6">
+                    <label class="mb-1 block text-xs font-medium text-gray-600">
+                      Variant name
+                    </label>
+                    <input
+                      v-model="variant.name"
+                      type="text"
+                      placeholder="e.g. Red / Medium"
+                      class="block h-9 w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm"
+                    />
+                  </div>
+
+                  <div class="col-span-6 sm:order-2 sm:col-span-3">
+                    <label class="mb-1 block text-xs font-medium text-gray-600">
                       SKU
-                    </th>
-                    <th scope="col" class="relative px-3 py-2">
-                      <span class="sr-only">Delete</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody class="bg-surface divide-y divide-gray-200">
-                  <tr v-for="(variant, idx) in form.variants" :key="idx">
-                    <td class="px-3 py-2 text-sm font-medium text-gray-900">
-                      <input
-                        v-model="variant.name"
-                        type="text"
-                        class="block w-full border-0 p-0 text-gray-900 placeholder-gray-500 focus:ring-0 sm:text-sm"
-                      />
-                    </td>
-                    <td class="px-3 py-2 text-sm text-gray-500">
-                      <input
-                        v-model.number="variant.price"
-                        type="number"
-                        class="block w-full border-gray-300 rounded-md shadow-sm focus:ring-gray-500 focus:border-gray-500 sm:text-xs py-1"
-                      />
-                    </td>
-                    <td class="px-3 py-2 text-sm text-gray-500">
-                      <input
-                        v-model.number="variant.stockQuantity"
-                        type="number"
-                        class="block w-full border-gray-300 rounded-md shadow-sm focus:ring-gray-500 focus:border-gray-500 sm:text-xs py-1"
-                      />
-                    </td>
-                    <td class="px-3 py-2 text-sm text-gray-500">
-                      <input
-                        v-model="variant.sku"
-                        type="text"
-                        class="block w-full border-gray-300 rounded-md shadow-sm focus:ring-gray-500 focus:border-gray-500 sm:text-xs py-1"
-                      />
-                    </td>
-                    <td class="px-3 py-2 text-right text-sm font-medium">
-                      <button
-                        type="button"
-                        class="text-gray-400 hover:text-red-600"
-                        @click="removeVariant(idx)"
-                      >
-                        <Icon name="lucide:trash-2" class="h-4 w-4" />
-                      </button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    </label>
+                    <input
+                      v-model="variant.sku"
+                      type="text"
+                      placeholder="SKU"
+                      class="block h-9 w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm"
+                    />
+                  </div>
+
+                  <div class="col-span-6 sm:order-4 sm:col-span-4">
+                    <label class="mb-1 block text-xs font-medium text-gray-600">
+                      Cost price
+                    </label>
+                    <input
+                      v-model.number="variant.costPrice"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      class="block h-9 w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm"
+                    />
+                  </div>
+
+                  <div class="col-span-6 sm:order-5 sm:col-span-4">
+                    <label class="mb-1 block text-xs font-medium text-gray-600">
+                      Selling price
+                    </label>
+                    <input
+                      v-model.number="variant.price"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      class="block h-9 w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm"
+                    />
+                  </div>
+
+                  <div class="col-span-6 sm:order-3 sm:col-span-3">
+                    <label class="mb-1 block text-xs font-medium text-gray-600">
+                      {{ editingProduct ? 'Current stock' : 'Opening stock' }}
+                    </label>
+                    <input
+                      v-model.number="variant.stockQuantity"
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      placeholder="0"
+                      class="block h-9 w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm"
+                    />
+                  </div>
+
+                  <div class="col-span-6 sm:order-6 sm:col-span-4">
+                    <label class="mb-1 block text-xs font-medium text-gray-600">
+                      Low stock level
+                    </label>
+                    <input
+                      v-model.number="variant.stockMin"
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      placeholder="0"
+                      class="block h-9 w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <p class="text-xs text-gray-500">
+                On an existing product, changing a variant's stock here records an
+                adjustment in Movements.
+              </p>
             </div>
           </div>
         </div>
 
-        <div v-if="!hasVariants">
+        <div>
           <h3
             class="text-xs font-bold text-gray-900 uppercase tracking-wider mb-3 border-b border-gray-100 pb-2"
           >
             Financials
           </h3>
+          <p v-if="hasVariants" class="mb-3 text-xs text-gray-500">
+            These values are defaults for new variants. Existing variants keep
+            their own pricing.
+          </p>
           <div class="grid grid-cols-12 gap-4">
             <div class="col-span-4">
               <UiInput
@@ -1411,21 +1494,6 @@ function getSupplierName(supplierId: string | null | undefined) {
 
             <div class="col-span-6">
               <label class="block text-sm font-medium text-gray-700 mb-1.5"
-                >Tax Rate</label
-              >
-              <select
-                v-model="form.taxId"
-                class="block w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:text-sm h-9"
-              >
-                <option value="">No Tax (0%)</option>
-                <option v-for="tax in taxes" :key="tax.id" :value="tax.id">
-                  {{ tax.name }} ({{ tax.rate * 100 }}%)
-                </option>
-              </select>
-            </div>
-
-            <div class="col-span-6">
-              <label class="block text-sm font-medium text-gray-700 mb-1.5"
                 >Supplier</label
               >
               <select
@@ -1441,7 +1509,7 @@ function getSupplierName(supplierId: string | null | undefined) {
           </div>
         </div>
 
-        <div v-if="!hasVariants">
+        <div>
           <h3
             class="text-xs font-bold text-gray-900 uppercase tracking-wider mb-3 border-b border-gray-100 pb-2"
           >
@@ -1450,7 +1518,7 @@ function getSupplierName(supplierId: string | null | undefined) {
           <div
             class="grid grid-cols-12 gap-4 bg-gray-50/50 p-4 rounded-lg border border-gray-200/50"
           >
-            <div class="col-span-4">
+            <div v-if="!hasVariants" class="col-span-4">
               <!-- ⚠️ Stock is the OPENING balance on create, and read-only on edit.
                      The ledger owns the balance (Q-STOCKSRC-01): an edit that
                      changed the number directly would leave the ledger unable
@@ -1469,13 +1537,20 @@ function getSupplierName(supplierId: string | null | undefined) {
                 </p>
             </div>
 
-            <div class="col-span-4">
+            <div v-if="!hasVariants" class="col-span-4">
               <UiInput
                 v-model.number="form.stockMin"
                 type="number"
                 label="Low Stock Alert"
                 placeholder="0"
               />
+            </div>
+
+            <div v-else class="col-span-8">
+              <p class="text-sm text-gray-600">
+                Stock and low-stock levels are tracked per variant. Enter them
+                in the variant fields above.
+              </p>
             </div>
 
             <div class="col-span-4">

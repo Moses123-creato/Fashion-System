@@ -14,11 +14,11 @@ Which invariant is proved by which test id.
 
 | Layer | Invariants | Covered | Pending | Blocked |
 |---|---|---|---|---|
-| unit | 1 | 0 | 1 | 0 |
-| integration | 37 | 0 | 36 | 1 |
+| unit | 3 | 0 | 3 | 0 |
+| integration | 45 | 0 | 45 | 0 |
 | e2e | 0 | 0 | 0 | 0 |
-| db | 14 | 0 | 14 | 0 |
-| **Total** | **52** | **0** | **51** | **1** |
+| db | 22 | 0 | 22 | 0 |
+| **Total** | **70** | **0** | **70** | **0** |
 
 ⚠️ **Nothing is covered yet.** The suite has not been written. This matrix is
 the plan and the checklist, not a report of work done.
@@ -38,7 +38,10 @@ the plan and the checklist, not a report of work done.
 
 | Still blocking | Blocks | Affected invariants |
 |---|---|---|
-| *(phase B4)* `customers` table does not exist yet | integration | `INV-X-009` |
+| *(none)* | — | — |
+
+⚠️ **B4 closed the last blocker on 2026-10-25.** `INV-X-009` now has real tables
+and was verified manually with a member session.
 
 ## Entity invariants
 
@@ -75,8 +78,6 @@ the plan and the checklist, not a report of work done.
 | `INV-USER-002` user email is unique | db | critical | `DB-USER-002` | pending |
 | `INV-USER-003` password hash never returned | integration | critical | `INT-USER-003` | pending |
 | `INV-USER-004` deactivated user cannot authenticate | integration | high | `INT-AUTH-004` | pending |
-| `INV-TAX-001` tax rate is between 0 and 100 | integration | high | `INT-TAX-001` | pending |
-| `INV-TAX-002` tax row always stores name and rate | db | high | `DB-TAX-002` | pending |
 | `INV-MOVE-001` movement quantity is never zero | integration | critical | `INT-MOVEMENT-001` | pending |
 | `INV-MOVE-002` movement quantity is always a number | integration | critical | `INT-MOVEMENT-002` | pending |
 | `INV-MOVE-003` stock after equals before plus quantity | integration | critical | `INT-MOVEMENT-003` | pending |
@@ -86,6 +87,26 @@ the plan and the checklist, not a report of work done.
 | `INV-MOVE-007` movement needs an existing product | integration | high | `INT-MOVEMENT-007` | pending |
 | `INV-MOVE-008` concurrent issues cannot go negative | integration | critical | `INT-MOVEMENT-008` | **verified manually** — 2 parallel issues → one 200, one 409, final balance 0. Repeated 5×. |
 | `INV-MOVE-009` movement always references a product | db | critical | `DB-MOVEMENT-009` | pending |
+| `INV-CUST-001` customer aggregates never go negative | db | high | `DB-CUSTOMER-001` | pending |
+| `INV-CUST-002` customer email is unique | db | critical | `DB-CUSTOMER-002` | pending |
+| `INV-CUST-003` member never sees customer contact fields | integration | critical | `INT-CUSTOMER-003` | **verified manually** — member list/order-detail responses omit email, phone and address; member email search returns 0, admin returns the match; member `PUT /api/customers/:id` → 403. |
+| `INV-ADDR-001` one default address per customer | integration | high | `INT-ADDRESS-001` | **verified manually** — creating a default address cleared the previous default; deleting the default promoted the newest remaining address. |
+| `INV-ADDR-002` deleting a customer removes addresses | db | high | `DB-ADDRESS-002` | pending |
+| `INV-ORD-001` total = subtotal − discount + delivery | unit | critical | `UNT-ORDER-001` | pending |
+| `INV-ORD-002` stock posts exactly once | integration | critical | `INT-ORDER-002` | **verified manually** — externalId retry and repeated PUT paid did not deduct twice; 2 parallel PUT paid → one 200, one 409, one out movement; cancel wrote one return movement. |
+| `INV-ORD-003` only documented transitions | integration | high | `INT-ORDER-003` | **verified manually** — paid → fulfilled → closed passed; invalid transitions rejected. |
+| `INV-ORD-004` order number and external id unique | db | critical | `DB-ORDER-004` | pending |
+| `INV-OITEM-001` line total = quantity × unit price | unit | critical | `UNT-ORDERITEM-001` | pending |
+| `INV-OITEM-002` product delete keeps the sale snapshot | db | high | `DB-ORDERITEM-002` | pending |
+| `INV-OITEM-003` line snapshots never read live prices | integration | critical | `INT-ORDERITEM-003` | pending |
+| `INV-PAY-001` payment reference settles one order | db | critical | `DB-PAYMENT-001` | pending |
+| `INV-PAY-002` succeeded amount matches order total | integration | high | `INT-PAYMENT-002` | **verified manually** — mismatched amount → 409 with expected/received and no order; failed payment status → 400 and no order. |
+| `INV-RET-001` refund never exceeds order total | integration | high | `INT-RETURN-001` | pending |
+| `INV-RET-002` return belongs to an existing order | db | critical | `DB-RETURN-002` | pending |
+| `INV-RITEM-001` returned qty never exceeds ordered qty | integration | critical | `INT-RETURNITEM-001` | pending |
+| `INV-RITEM-002` return item references real parents | db | critical | `DB-RETURNITEM-002` | pending |
+| `INV-DISC-001` percent/fixed values stay in range | db | high | `DB-DISCOUNT-001` | pending |
+| `INV-DISC-002` usage limit is enforced | integration | high | `INT-DISCOUNT-002` | pending |
 
 ## Cross-entity invariants
 
@@ -99,7 +120,7 @@ the plan and the checklist, not a report of work done.
 | `INV-X-006` no numeric column holds text | db | critical | `DB-TYPE-006` | pending |
 | `INV-X-007` every nav screen has a real data source | integration | high | `INT-DATA-007` | pending |
 | `INV-X-008` seed and clear are unreachable in production | integration | critical | `INT-AUTH-008` | pending |
-| `INV-X-009` staff sees customer name + order history, not phone/email/address | integration | critical | `INT-CUSTOMER-009` | **blocked** — needs the `customers` table (B4) |
+| `INV-X-009` staff sees customer name + order history, not phone/email/address | integration | critical | `INT-CUSTOMER-009` | **verified manually** — member `/api/customers` returned only id/name/aggregates/segment; email, phone and address keys absent; searching a hidden email returned 0, admin returned the match. |
 | `INV-X-010` every product balance equals the sum of its movements | db | critical | `DB-LEDGER-010` | **verified manually** — 12/12 after migration `0006` |
 
 ## Planned test files
@@ -125,11 +146,13 @@ Derived from `contracts/layers.md` and the manifest.
 | `media.api.spec.ts` | `INT-MEDIA-001` … `INT-MEDIA-007`, `INT-BLOB-001` |
 | `movement.api.spec.ts` | `INT-MOVEMENT-001` … `INT-MOVEMENT-008` |
 | `supplier.api.spec.ts` | `INT-SUPPLIER-001`, `INT-SUPPLIER-002`, `INT-SUPPLIERPRICE-001` |
-| `tax.api.spec.ts` | `INT-TAX-001` |
 | `user.api.spec.ts` | `INT-USER-003` |
 | `public.api.spec.ts` | `INT-PUBLIC-004`, `INT-PUBLIC-005` |
 | `inventory.api.spec.ts` | `INT-INVENTORY-006` |
 | `data-source.api.spec.ts` | `INT-DATA-007` |
+| `order.api.spec.ts` | `INT-ORDER-002`, `INT-ORDER-003`, `INT-ORDERITEM-003`, `INT-PAYMENT-002` |
+| `customer.api.spec.ts` | `INT-CUSTOMER-003`, `INT-CUSTOMER-009`, `INT-ADDRESS-001` |
+| `return.api.spec.ts` | `INT-RETURN-001`, `INT-RETURNITEM-001`, `INT-DISCOUNT-002` |
 
 ### `tests/db/` — the database rejects the bad write
 
@@ -143,8 +166,8 @@ Derived from `contracts/layers.md` and the manifest.
 | `supplier.spec.ts` | `DB-SUPPLIER-003` |
 | `supplier-price.spec.ts` | `DB-SUPPLIERPRICE-002` |
 | `user.spec.ts` | `DB-USER-001`, `DB-USER-002` |
-| `tax.spec.ts` | `DB-TAX-002` |
 | `movement.spec.ts` | `DB-MOVEMENT-009` |
+| `sales.spec.ts` | `DB-CUSTOMER-001/002`, `DB-ADDRESS-002`, `DB-ORDER-004`, `DB-ORDERITEM-002`, `DB-PAYMENT-001`, `DB-RETURN-002`, `DB-RETURNITEM-002`, `DB-DISCOUNT-001` |
 | `types.spec.ts` | `DB-TYPE-006` |
 | `migrations.spec.ts` | migrations apply from empty and roll back |
 

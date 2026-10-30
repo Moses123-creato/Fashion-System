@@ -13,6 +13,7 @@ const isSubmitting = ref(false);
 // Form state
 const form = reactive({
   productId: '',
+  variantId: '',
   type: 'in' as 'in' | 'out' | 'adjustment',
   quantity: 1,
   reason: '',
@@ -55,6 +56,26 @@ const finishedGoods = computed(() =>
   (products.value ?? []).filter((p) => typeOfProduct(p) === 'finished_good')
 );
 
+const selectedProduct = computed(() =>
+  (products.value ?? []).find((product: any) => product.id === form.productId)
+);
+const selectedVariants = computed(() => selectedProduct.value?.variants ?? []);
+
+function stockForProduct(product: any): number {
+  const variants = product?.variants ?? [];
+  if (variants.length > 0) {
+    return variants.reduce(
+      (sum: number, variant: any) => sum + (variant.stockQuantity || 0),
+      0
+    );
+  }
+  return product?.stockQuantity || 0;
+}
+
+function onProductChange() {
+  form.variantId = selectedVariants.value[0]?.id || '';
+}
+
 // Stock Out purpose (spec 005, decision #5). Raw materials are never sold — they
 // leave stock when consumed during sewing, recorded manually by staff. Finished
 // goods leave stock when sold. Both must stay visible or usage is unrecordable.
@@ -65,7 +86,10 @@ const purpose = ref<Purpose>('sale');
   watch(purpose, () => {
     if (form.type !== 'out' || !form.productId) return;
     const allowed = purpose.value === 'usage' ? rawMaterials.value : finishedGoods.value;
-    if (!allowed.some((p) => p.id === form.productId)) form.productId = '';
+    if (!allowed.some((p) => p.id === form.productId)) {
+      form.productId = '';
+      form.variantId = '';
+    }
   });
 
 // Filters
@@ -174,6 +198,7 @@ function openCreateModal() {
 function resetForm() {
   Object.assign(form, {
     productId: '',
+    variantId: '',
     type: 'in',
     quantity: 1,
     reason: '',
@@ -185,6 +210,11 @@ function resetForm() {
 async function createMovement() {
   if (!form.productId) {
     toast.warning('Select a product');
+    return;
+  }
+
+  if (selectedVariants.value.length > 0 && !form.variantId) {
+    toast.warning('Select a variant');
     return;
   }
 
@@ -353,6 +383,9 @@ function formatDate(date: Date | string) {
             <div class="min-w-0">
               <p class="truncate text-xs font-medium text-gray-900">
                 {{ item.product?.name || 'Unknown' }}
+                <span v-if="item.variant" class="font-normal text-gray-500">
+                  · {{ item.variant.name }}
+                </span>
               </p>
               <p
                 v-if="item.product?.sku"
@@ -434,7 +467,12 @@ function formatDate(date: Date | string) {
           <label class="label"
             >Product <span class="text-red-500">*</span></label
           >
-          <select v-model="form.productId" class="input" required>
+          <select
+            v-model="form.productId"
+            class="input"
+            required
+            @change="onProductChange"
+          >
             <option value="">Select product</option>
             <!-- Grouped by type so a worker always knows whether they are
                  recording a supplier delivery or a production batch. For stock
@@ -448,7 +486,7 @@ function formatDate(date: Date | string) {
                 :key="product.id"
                 :value="product.id"
               >
-                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+                {{ product.name }} ({{ stockForProduct(product) }} {{ product.unit }} in stock)
               </option>
             </optgroup>
             <optgroup
@@ -460,7 +498,7 @@ function formatDate(date: Date | string) {
                 :key="product.id"
                 :value="product.id"
               >
-                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+                {{ product.name }} ({{ stockForProduct(product) }} {{ product.unit }} in stock)
               </option>
             </optgroup>
             <optgroup v-if="form.type !== 'out' && rawMaterials.length" label="Raw Materials — supplier delivery">
@@ -469,7 +507,7 @@ function formatDate(date: Date | string) {
                 :key="product.id"
                 :value="product.id"
               >
-                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+                {{ product.name }} ({{ stockForProduct(product) }} {{ product.unit }} in stock)
               </option>
             </optgroup>
             <optgroup v-if="form.type !== 'out' && finishedGoods.length" label="Finished Goods — production batch">
@@ -478,7 +516,7 @@ function formatDate(date: Date | string) {
                 :key="product.id"
                 :value="product.id"
               >
-                {{ product.name }} ({{ product.stockQuantity }} {{ product.unit }} in stock)
+                {{ product.name }} ({{ stockForProduct(product) }} {{ product.unit }} in stock)
               </option>
             </optgroup>
           </select>
@@ -489,6 +527,23 @@ function formatDate(date: Date | string) {
             Raw materials are received from suppliers. Finished goods are stocked in
             once they are sewn.
           </p>
+        </div>
+
+        <div v-if="selectedVariants.length > 0">
+          <label class="label"
+            >Variant <span class="text-red-500">*</span></label
+          >
+          <select v-model="form.variantId" class="input" required>
+            <option value="">Select variant</option>
+            <option
+              v-for="variant in selectedVariants"
+              :key="variant.id"
+              :value="variant.id"
+            >
+              {{ variant.name }} ({{ variant.stockQuantity || 0 }}
+              {{ selectedProduct?.unit }} in stock)
+            </option>
+          </select>
         </div>
 
         <div>

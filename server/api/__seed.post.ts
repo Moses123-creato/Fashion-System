@@ -1,7 +1,6 @@
 import { generateId } from '../utils/id';
 
 import {
-  taxes,
   categories,
   suppliers,
   products,
@@ -61,7 +60,6 @@ export default defineEventHandler(async (event) => {
   await safeDelete(products);
   await safeDelete(suppliers);
   await safeDelete(categories);
-  await safeDelete(taxes);
 
   async function insertInBatches<T>(
     table: any,
@@ -73,14 +71,6 @@ export default defineEventHandler(async (event) => {
       await db.insert(table).values(batch);
     }
   }
-
-  const taxData = [
-    { id: generateId('tax'), name: 'TVA 20%', rate: 0.2, isDefault: true },
-    { id: generateId('tax'), name: 'TVA 10%', rate: 0.1, isDefault: false },
-    { id: generateId('tax'), name: 'TVA 5.5%', rate: 0.055, isDefault: false },
-    { id: generateId('tax'), name: 'Exempt', rate: 0, isDefault: false },
-  ];
-  await insertInBatches(taxes, taxData);
 
   const electronicsId = generateId('cat');
   const clothingId = generateId('cat');
@@ -225,7 +215,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 899,
       sellingPrice: 1199,
       marginPercent: 33.4,
-      taxId: taxData[0].id,
       stockQuantity: 45,
       stockMin: 10,
       stockMax: 100,
@@ -250,7 +239,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 1599,
       sellingPrice: 2199,
       marginPercent: 37.5,
-      taxId: taxData[0].id,
       stockQuantity: 22,
       stockMin: 5,
       stockMax: 50,
@@ -272,7 +260,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 8.5,
       sellingPrice: 24.99,
       marginPercent: 66,
-      taxId: taxData[0].id,
       stockQuantity: 350,
       stockMin: 50,
       stockMax: 500,
@@ -294,7 +281,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 45,
       sellingPrice: 89.99,
       marginPercent: 50,
-      taxId: taxData[0].id,
       stockQuantity: 78,
       stockMin: 20,
       stockMax: 150,
@@ -319,7 +305,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 6.5,
       sellingPrice: 14.99,
       marginPercent: 56.6,
-      taxId: taxData[2].id,
       stockQuantity: 120,
       stockMin: 30,
       stockMax: 200,
@@ -337,7 +322,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 8,
       sellingPrice: 18.5,
       marginPercent: 56.8,
-      taxId: taxData[2].id,
       stockQuantity: 85,
       stockMin: 20,
       stockMax: 150,
@@ -355,7 +339,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 750,
       sellingPrice: 1099,
       marginPercent: 46.5,
-      taxId: taxData[0].id,
       stockQuantity: 0,
       stockMin: 10,
       stockMax: 80,
@@ -380,7 +363,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 180,
       sellingPrice: 279,
       marginPercent: 35.5,
-      taxId: taxData[0].id,
       stockQuantity: 67,
       stockMin: 15,
       stockMax: 100,
@@ -401,7 +383,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 899,
       marginPercent: 33.4,
       price: 1199,
-      taxId: taxData[0].id,
       stockQuantity: 15,
       stockMin: 3,
       supplierId: supplierData[0].id,
@@ -414,7 +395,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 999,
       marginPercent: 30,
       price: 1299,
-      taxId: taxData[0].id,
       stockQuantity: 20,
       stockMin: 5,
       supplierId: supplierData[0].id,
@@ -427,7 +407,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 1149,
       marginPercent: 30.5,
       price: 1499,
-      taxId: taxData[0].id,
       stockQuantity: 10,
       stockMin: 2,
       supplierId: supplierData[0].id,
@@ -441,7 +420,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 8.5,
       marginPercent: 66,
       price: 24.99,
-      taxId: taxData[0].id,
       stockQuantity: 50,
       stockMin: 10,
       supplierId: supplierData[1].id,
@@ -454,7 +432,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 8.5,
       marginPercent: 66,
       price: 24.99,
-      taxId: taxData[0].id,
       stockQuantity: 45,
       stockMin: 10,
       supplierId: supplierData[1].id,
@@ -467,7 +444,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 8.5,
       marginPercent: 66,
       price: 24.99,
-      taxId: taxData[0].id,
       stockQuantity: 30,
       stockMin: 8,
       supplierId: supplierData[1].id,
@@ -481,7 +457,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 45,
       marginPercent: 50,
       price: 89.99,
-      taxId: taxData[0].id,
       stockQuantity: 12,
       stockMin: 3,
       supplierId: supplierData[1].id,
@@ -494,7 +469,6 @@ export default defineEventHandler(async (event) => {
       costPrice: 45,
       marginPercent: 50,
       price: 89.99,
-      taxId: taxData[0].id,
       stockQuantity: 8,
       stockMin: 3,
       supplierId: supplierData[1].id,
@@ -1159,7 +1133,6 @@ export default defineEventHandler(async (event) => {
     success: true,
     message: 'Database seeded successfully',
     counts: {
-      taxes: taxData.length,
       categories: categoryData.length,
       suppliers: supplierData.length,
       products: productData.length,

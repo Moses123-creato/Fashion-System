@@ -27,8 +27,10 @@ export function useNotifications() {
 
     if (products.value) {
       for (const product of products.value) {
-        // Check main product stock
-        if (product.stockQuantity !== null && product.stockMin !== null) {
+        const hasVariants = (product.variants?.length ?? 0) > 0;
+
+        // A variant product's stock lives on its variants, not the parent row.
+        if (!hasVariants && product.stockQuantity !== null && product.stockMin !== null) {
           if (product.stockQuantity <= 0) {
             const id = `out-of-stock-${product.id}`;
             alerts.push({

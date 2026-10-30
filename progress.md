@@ -2,8 +2,8 @@
 
 **Branch:** `new-client-design`
 **Frozen V1:** `stockflow-v1` (on GitHub, commit `eb18472`)
-**Updated:** 2026-10-07
-**Server:** `http://172.24.82.124:3001` — `adeyemoses089@gmail.com` / `12345678`
+**Updated:** 2026-10-29
+**Server:** `http://localhost:3000` — `adeyemoses089@gmail.com` / `12345678`
 
 ---
 
@@ -65,6 +65,8 @@ You should never have to ask "where are we?" again. I will:
 
 ⚠️ **Raw materials remain reachable on stock-out.** Hiding them would make material usage
 unrecordable, defeating decision #5. They are separated by purpose instead.
+
+**Manual sales entry:** spec compliance (orphan‑customer cleanup, `list_unit_price_minor` column, root journal 0–10); runtime‑tested (invalid address → 400, customer count unchanged, no orphan); build exit 0; manifest and OpenAPI sync pass. UI click-through and acceptance tests remain pending.
 
 **Verified:** Sale → 3 garments · Usage → 4 materials · cross-listing blocked.
 
@@ -223,31 +225,7 @@ Nothing. Clean state — no half-finished work carried between steps.
 
 ## 🎯 Working On Now
 
-**Client demo (tomorrow). Two demos, one blocker.**
-
-✅ **Demo 1 — products → dashboard.** Verified end-to-end: creating a product with
-cost, selling price, margin and stock moves `totalProducts` and `totalStockValue`
-on the dashboard immediately.
-
-✅ **Demo 2 — drag a photo → storefront.** Upload pipeline is complete and
-verified (Run 10): drag/drop → browser compresses → `media_blobs` → served at
-`/api/media/file/:id` → listed in `/api/public/products`.
-
-🚨 **BLOCKER — the storefront is not connected.**
-The photo upload works end to end, but **nothing tells the storefront to display
-it**. `GET /api/public/products` is live and no site reads it yet.
-
-**Needed to unblock:** the storefront repository path and where photos should appear
-(product grid, product page, or both). User asked not to search for it.
-
-**Before the demo**
-- [ ] Wire the storefront to the public feed
-- [ ] Clean test uploads out of `product_media` (check for `med_eaa97931…`, `med_b3e70b42…`)
-- [ ] Rerun `npm run build` — last build predates the upload/compression code
-- [ ] Restart the dev server fresh; it has been OOM-killed repeatedly
-
-⚠️ `Debug/front-end.md` 007 (Overview header at 390px) still needs its status
-corrected in the log — the fix is verified on screen but the entry was never closed.
+Nothing active. Manual sales entry implementation, spec compliance, build, and API gates are complete (see ✅ Done). UI click-through and acceptance tests remain pending. Next focus is B7 Cloudflare deploy, then B3 R2, then B5 Paystack, B1 multi-tenancy, and the test suite.
 
 ---
 
@@ -305,6 +283,9 @@ exist. Root cause for the first three: this repo **inverts** the Tailwind gray r
 | `/analytics` → Sales / Orders tabs | none until B4 | Honest empty state |
 | `/orders` | none until B4 | Honest empty state |
 | `/customers` | none until B4 | Honest empty state |
+
+> **Historical note:** this table records Run 9. B4 closed 2026-10-25; `/orders`,
+> `/customers` and the Sales/Orders analytics tabs now read live data.
 
 New API: `server/api/inventory/index.get.ts`. Designed against the Stitch screens
 (`ella_inventory`, `ella_customers`, `ella_analytics`). ⚠️ No Stitch design exists
@@ -467,17 +448,18 @@ the shop every day.
 `git diff` on `server/middleware/auth.ts`, `server/database/schema.ts` and
 `server/types/auth.d.ts` shows no edits from this task.
 
-**Customer PII — the one new rule (decided, not yet built):**
+**Customer PII — the rule that shaped B4:**
 staff sees a customer's **name and order history**, but **not phone, email or
 address**. The owner sees everything.
 
-⚠️ This has to be built into the **B4 schema** — the `customers` table does not
-exist yet. It cannot be bolted on later, because a stored-but-blank phone number
-is indistinguishable from "we have no phone number" and leaks that it was
-redacted. The fields must be **absent** from a staff response, not null.
+⚠️ B4 built this into the schema and API. Contact fields are **absent** from a
+staff response, not null or blank — a blank value is indistinguishable from
+"we have no phone number" and leaks that it was redacted.
 
-Manifest invariant `INV-X-009`; roadmap B4 carries the schema requirement;
-traceability marks it blocked until B4.
+Manifest invariant `INV-X-009`; B4 verification on 2026-10-25 confirmed the
+projection, and `Debug/backend.md` 021 records a related search leak: a member
+could previously confirm a hidden email or phone through the search filter. The
+haystack is now role-aware (members search names only).
 
 ### ✅ Run 15 — Exact money, exact quantity, ledger is truth (2026-07-17)
 
@@ -519,6 +501,131 @@ shown a valuation **100,000× too large**. Each is marked with a comment.
 Repeated 5 times → 5 passed, 0 failed
 ```
 
+### ✅ Run 16 — Tax removed (2026-10-23)
+
+The client does not charge tax. Removed end to end, with **no data loss**.
+
+| Layer | What changed |
+|---|---|
+| Schema | `taxes` table, `products.tax_id`, `product_variants.tax_id`, relations and types removed |
+| API | `GET/POST /api/taxes`, `PUT/DELETE /api/taxes/:id` deleted; product/variant endpoints no longer read or write tax |
+| UI | `/taxes` page and Settings "Tax Rules" card deleted; product + variant forms lost their tax selectors |
+| Dev routes | `__migrate`, `__clear`, `__seed` updated — they imported `taxes` and would have broken the build |
+| Manifest | Tax entity, `INV-TAX-001/002`, 4 API routes and the `/taxes` screen removed |
+
+**Migration `0007_remove_tax` is live locally.**
+
+⚠️ **The first draft would have deleted data.** `PRAGMA defer_foreign_keys` does
+not stop `ON DELETE CASCADE`, and production D1 enforces foreign keys. Rebuilding
+`products` would have silently wiped variants, media, movements and price
+history. The shipped migration snapshots every child table, rebuilds the parents,
+then restores the children.
+
+Verified on copies with foreign keys **ON** and **OFF**:
+
+```
+12 products · 2 variants · 21 movements · 7 media rows
+valuation ₦373,000 (37,300,000 kobo / 912,000 milli)
+0 foreign-key violations · 0 leftover backup tables
+```
+
+Applied to the live local DB atomically and recorded in `_hub_migrations`.
+
+**Docs updated:** `Debug/backend.md` 017, this file, `question.md`,
+`Test/front-end/test.md`, `Test/contracts/traceability.md`, `database.md`,
+`BACKEND-ROADMAP.md`, `README.md`, `Specs/backend/web-to-inventory-sync.md`.
+
+### ✅ Run 17 — B4 sales backend COMPLETE (2026-10-25)
+
+The sales half now exists end to end. Migration `0008_sales_structure` is applied
+locally: **8 tables** — `customers`, `addresses`, `orders`, `order_items`,
+`payments`, `returns`, `return_items`, `discounts`.
+
+| Layer | What changed |
+|---|---|
+| Schema | 8 tables + relations + indexes; money/quantity/percent custom types reused |
+| Shared logic | `server/utils/sales.ts` — customer/address resolution, totals, stock posting, ledger restore, aggregates, idempotent create |
+| Orders API | list + stats, create, detail, status update. Stock deducts only at `paid`/`fulfilled`/`closed`; cancel writes a `return` movement |
+| Customers API | list + segments, detail, admin-only edit; `member` responses omit `email`/`phone`/address keys entirely |
+| Addresses API | CRUD under `/api/customers/:id/addresses`; one default, promoted on delete |
+| Dashboard | stats + charts read `orders`/`order_items`/`payments`; Sales and Orders tabs now real |
+| UI | `/orders`, `/customers`, `/analytics` wired to live APIs; nav no longer hides Orders/Customers. Lists/filters only — no order form or detail/status actions |
+
+**Verified over HTTP:**
+
+```
+paid order SF-261025-53775F   Royal Gown qty 2 → stock 10 → 8
+externalId retry              201 then 200 created:false, stock deducted once
+2 parallel PUT paid           one 200, one 409, one out movement, stock 5 → 4
+cancel SF-261025-7B3ACA       return movement 4 → 5, aggregates reset
+paid → fulfilled → closed     all accepted
+address create                isDefault true cleared the previous default
+qty 999                      409 with unavailable[], no order written
+member login                  customer keys: id, name, orderCount, totalSpent,
+                              firstOrderAt, lastOrderAt, segment — no PII
+```
+
+⚠️ **Two real bugs fixed:**
+
+1. A raw `Date` inside a Drizzle `sql` template bypasses type encoding, and D1
+   rejects objects (`D1_TYPE_ERROR`). `COALESCE(first_order_at, ${now})` now
+   passes unix seconds. See `Debug/backend.md` 018.
+2. Two parallel `PUT paid` requests could both post stock; the losing payment
+   batch then restored the winner's deduction, leaving a paid order with net-zero
+   stock. The transition now claims the order atomically
+   (`UPDATE … WHERE status = ? RETURNING`), and payment status/amount are
+   validated before any order is written. 2 parallel requests → one 200, one
+   409, one `out` movement. See `Debug/backend.md` 020.
+
+⚠️ **Build passes.** `npm run build` exit 0. `npx nuxi typecheck` is broken in this
+environment (auto-installs TypeScript 7 + vue-tsc 3, `./lib/tsc` export missing),
+so the build remains the verification gate.
+
+**Docs updated:** this file, `Debug/backend.md` 018/020/021, `error handling.md`,
+`BACKEND-ROADMAP.md`, `DATA-FLOW.md`, `Test/contracts/traceability.md`,
+`testkit.manifest.ts`, `openapi.json`.
+
+⚠️ The test suite still has **0 automated tests of 70 invariants**. The HTTP
+checks above are manual; `npm run test:manifest` validates the manifest only.
+
+### ✅ Run 19 — Variant stock ownership + raw materials (2026-10-26)
+
+Migration `0009_variant_stock_ownership` moved parent opening stock onto each
+product's first variant and zeroed the parent. Variant products now own their
+stock; the parent is a container and keeps only default pricing.
+
+| Layer | What changed |
+|---|---|
+| Stock engine | `server/utils/stock.ts` — effective stock is `COALESCE(SUM(variant.stock_quantity_milli), products.stock_quantity_milli)`; `applyStockChange` and `postStockCount` own every write |
+| APIs | Movement create accepts `variantId`; new `POST /api/movements/stock-count`; product create/edit and variant edit post stock deltas as movements; deleting a referenced variant returns **409** |
+| Read paths | Dashboard stats/charts, `/api/inventory`, low-stock notifications and the product list all use effective stock |
+| UI | `/raw-materials` page + sidebar link; variant selector on movements; product list shows variant price ranges and **value at cost**; Financials stays visible as new-variant defaults; stock/low-stock fields stay per-variant |
+| Docs/contracts | Manifest and OpenAPI updated for stock-count and `/raw-materials`; stock spec added |
+
+**Verified:**
+
+```
+simple product opening 2.5        aggregate 2.5
+variant product opening 3 + 5     aggregate 8, parent 0
+variant in/out                    movements + effective balance correct
+stock count                       absolute count -> delta adjustment
+referenced variant delete         409
+```
+
+**Browser:** a two-variant product rendered `100.00 – 120.00 ₦` cost,
+`150.00 – 180.00 ₦` price and `560.00 ₦` value; a one-variant product rendered
+`10,000.00 ₦` / `15,000.00 ₦` / `50,000.00 ₦`; the edit modal showed name, SKU,
+current stock, cost, selling price and low-stock fields without clipping, plus
+the Financials defaults note and the per-variant inventory note.
+
+⚠️ `/products/[id]` still reads the parent cost, price and stock. For a variant
+product it can therefore show zero; the list and edit form are correct. This is
+the remaining variant UI gap.
+
+⚠️ The browser pass logged the existing sidebar hydration mismatch and the
+`Toast system not initialized` warning. Neither is caused by the variant list
+change; both predate this run.
+
 ### Icon audit — RESOLVED (`Debug/front-end.md` 011)
 
 30 invalid Lucide v3 names fixed across 17 files (`loader-2` → `loader-circle`,
@@ -557,8 +664,13 @@ schema changes carry real data risk and need additive migrations.
 
 ### 🚧 Currently building
 
-**Storefront image integration.** Stockflow side is complete; the storefront is not
-yet reading `GET /api/public/products`. See **Working On Now** above.
+Nothing active. Manual sales entry is implemented and build-verified
+(`Specs/backend/manual-sales-entry.md`); UI click-through and acceptance tests
+remain pending. Next: **B7 — deploy to Cloudflare**, B3 (R2), B5 (Paystack), B1
+(multi-tenancy), then the test suite.
+
+Remaining known gap: `/products/[id]` is not yet variant-aware for price and
+stock (the list and edit form are).
 
 ### Operational
 
@@ -572,6 +684,10 @@ yet reading `GET /api/public/products`. See **Working On Now** above.
 10. **Recent Stock Movements table.** Six columns; data available now
 11. **Overview header** — search modal, notifications, mobile button fix
 12. **Fix `Debug/front-end.md` entry 007** — header cramped at 390px. OPEN
+13. **Manual order form + sales detail screens.** `POST /api/orders` and the
+    read/update APIs are verified, but staff cannot create an order, open order
+    detail, mark paid/cancel, or create/edit a customer from the UI yet. See
+    `Specs/backend/web-to-inventory-sync.md` Phase 2. OPEN
 
 ### Authoritative documents
 
@@ -585,9 +701,11 @@ yet reading `GET /api/public/products`. See **Working On Now** above.
 
 ### Backlog — backend
 
-13. **Phase 1 — `customers`, `orders`, `order_items` tables.** All three MISSING
-14. **Phase 2 — `/orders`, `/customers` pages + manual order form**
-15. **Phase 3 — `/api/public/*` behind an API key** 🟢 **~1 hr, needs only step 1.**
+13. ~~**Phase 1 — `customers`, `orders`, `order_items` tables.**~~ ✅ done in B4
+14. ~~**Phase 2 — `/orders`, `/customers` pages**~~ ✅ done in B4. The pages
+    list and open live API data; a **manual order form is still not built** —
+    order creation is API-only for now.
+15. **Phase 3 — `/api/public/*` behind an API key** 🟢 **~1 hr, needs B4 (now done).**
     The products table already works, so this **unblocks website building immediately**
 16. **Phase 4 — Paystack webhook** with signature verification + idempotency
 17. **Phase 5 — Next.js storefront** — separate repo, `Specs/backend/storefront-architecture.md`
@@ -611,21 +729,26 @@ yet reading `GET /api/public/products`. See **Working On Now** above.
 | 9 | Revenue chart exclusion | **N/A** — no revenue chart exists |
 | 10 | Payments | **Paystack first**, Flutterwave deferred |
 
-### Still open
+### Storefront & sales decisions (answered 2026-10-17)
 
-| # | Question | Blocks |
+| # | Question | Answer |
 |---|----------|--------|
-| 2 | Shipping charged or free above a threshold? | Checkout payload |
-| 3 | Fixed prices or negotiated by DM? | Pre-payment override |
-| 4 | Delivery, pickup or both? | Order schema |
-| 5 | Where do product images live? | **ANSWERED (demo)** — D1 `media_blobs` now, Cloudflare R2 after the demo. Metadata stays in `product_media`; the storefront only uses `/api/media/file/:id`, so the swap is contained. |
-| 6 | Should `viewer` role see customer PII? | Role permissions |
-| 7 | Storefront repo name and location? | Storefront build |
-| 8 | Does she want to **hold** foreign currency, or is NGN settlement fine? | Whether Flutterwave is needed |
-| 9 | Local prices — one table, or base + per-currency override? | `product_prices` shape |
-| 10 | Customer accounts on the site? | Whether `better-auth` returns |
-| 11 | Abandoned cart recovery needed? | Adds a Stockflow table |
-| 12 | Blog or content on the site? | Adds a DB to the storefront |
+| 2 | Shipping charged or free above a threshold? | **FREE SHIPPING.** No charge for now; can be added later. |
+| 3 | Fixed prices or negotiated by DM? | **FIXED PRICES.** Negotiation can be added later as an override. |
+| 4 | Delivery, pickup or both? | **BOTH.** |
+| 5 | Where do product images live? | **D1 `media_blobs` now**, Cloudflare R2 after the demo. Metadata stays in `product_media`; the storefront only uses `/api/media/file/:id`. |
+| 7 | Storefront repo name and location? | **Later** — the client provides it when the storefront is connected. |
+| 8 | Hold foreign currency, or NGN settlement? | **NGN + Paystack only.** Flutterwave later; no currency holding in Stockflow. |
+| 9 | Local prices — one table or per-currency override? | **One price, no extra table.** `products.selling_price` is the only price. |
+| 10 | Customer accounts on the site? | **No accounts for now.** Accounts can be added later on the storefront, not in Stockflow. |
+| 11 | Abandoned cart recovery needed? | **YES** — lives on the storefront side, not as a Stockflow table. |
+| 12 | Blog or content on the site? | **YES** — the storefront needs its own database. |
+
+### Still open — implementation
+
+| # | Item | State |
+|---|------|-------|
+| 6 | `viewer` role | **Decision:** viewer is not part of the product; owner/staff only. **Code still enforces admin/member/viewer** — implementation mismatch remains. |
 
 ---
 

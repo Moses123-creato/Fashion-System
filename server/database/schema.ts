@@ -5,26 +5,11 @@ import {
   real,
   blob,
   index,
+  uniqueIndex,
   foreignKey,
 } from 'drizzle-orm/sqlite-core';
 import { relations } from 'drizzle-orm';
 import { money, percent, quantity } from './units';
-
-// ============================================================================
-// TAXES
-// ============================================================================
-export const taxes = sqliteTable('taxes', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  rate: real('rate').notNull(),
-  isDefault: integer('is_default', { mode: 'boolean' }).default(false),
-  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
-    () => new Date()
-  ),
-  updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(
-    () => new Date()
-  ),
-});
 
 // ============================================================================
 // CATEGORIES
@@ -105,8 +90,6 @@ export const products = sqliteTable('products', {
   sellingPrice: money('selling_price_minor').default(0),
   marginPercent: percent('margin_percent_bp').default(30),
 
-  taxId: text('tax_id').references(() => taxes.id),
-
   stockQuantity: quantity('stock_quantity_milli').default(0),
   stockMin: quantity('stock_min_milli').default(0),
   stockMax: quantity('stock_max_milli'),
@@ -138,10 +121,6 @@ export const productsRelations = relations(products, ({ one, many }) => ({
     fields: [products.categoryId],
     references: [categories.id],
   }),
-  tax: one(taxes, {
-    fields: [products.taxId],
-    references: [taxes.id],
-  }),
   supplier: one(suppliers, {
     fields: [products.supplierId],
     references: [suppliers.id],
@@ -149,6 +128,7 @@ export const productsRelations = relations(products, ({ one, many }) => ({
 supplierPrices: many(supplierPrices),
     stockMovements: many(stockMovements),
     variants: many(productVariants),
+    orderItems: many(orderItems),
     // Soft-deleted rows are filtered out by the API, not the relation.
     media: many(productMedia),
   }));
@@ -168,8 +148,6 @@ export const productVariants = sqliteTable('product_variants', {
   costPrice: money('cost_price_minor').default(0).notNull(),
   marginPercent: percent('margin_percent_bp').default(30),
   price: money('price_minor').default(0).notNull(),
-
-  taxId: text('tax_id').references(() => taxes.id),
 
   stockQuantity: quantity('stock_quantity_milli').default(0),
   stockMin: quantity('stock_min_milli').default(0),
@@ -196,11 +174,8 @@ export const productVariantsRelations = relations(
       fields: [productVariants.supplierId],
       references: [suppliers.id],
     }),
-    tax: one(taxes, {
-      fields: [productVariants.taxId],
-      references: [taxes.id],
-    }),
     stockMovements: many(stockMovements),
+    orderItems: many(orderItems),
   })
 );
 
@@ -486,9 +461,6 @@ export const stockMovementsRelations = relations(stockMovements, ({ one }) => ({
 // ============================================================================
 // TYPE EXPORTS
 // ============================================================================
-export type Tax = typeof taxes.$inferSelect;
-export type NewTax = typeof taxes.$inferInsert;
-
 export type Category = typeof categories.$inferSelect;
 export type NewCategory = typeof categories.$inferInsert;
 
@@ -567,3 +539,407 @@ export const settings = sqliteTable('settings', {
 
 export type Settings = typeof settings.$inferSelect;
 export type NewSettings = typeof settings.$inferInsert;
+
+// ============================================================================
+// SALES — customers, orders, payments, returns
+// ----------------------------------------------------------------------------
+// One rule runs through all of these tables: money is stored in integer kobo
+// (`*_minor`) and quantities in milli-units (`*_milli`). The column types do the
+// conversion, so every API passes plain naira and whole units.
+//
+// Orders snapshot names, SKUs and prices. A product renamed or repriced six
+// months from now must not rewrite a closed sale.
+// ============================================================================
+
+export const customers = sqliteTable(
+  'customers',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    // Stored lowercase. This is the primary match key for checkout.
+    email: text('email'),
+    // Digits only, no leading 0 / 234 prefix.
+    phone: text('phone'),
+    notes: text('notes'),
+    marketingOptIn: integer('marketing_opt_in', { mode: 'boolean' }).default(
+      false
+    ),
+    firstOrderAt: integer('first_order_at', { mode: 'timestamp' }),
+    lastOrderAt: integer('last_order_at', { mode: 'timestamp' }),
+    orderCount: integer('order_count').default(0).notNull(),
+    totalSpent: money('total_spent_minor').default(0).notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [
+    // SQLite allows more than one NULL in a UNIQUE index, so a customer can
+    // legitimately have no email without colliding with another.
+    uniqueIndex('idx_customers_email').on(table.email),
+    index('idx_customers_phone').on(table.phone),
+    index('idx_customers_last_order').on(table.lastOrderAt),
+  ]
+);
+
+export const addresses = sqliteTable(
+  'addresses',
+  {
+    id: text('id').primaryKey(),
+    customerId: text('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    line1: text('line1').notNull(),
+    line2: text('line2'),
+    city: text('city').notNull(),
+    state: text('state').notNull(),
+    postcode: text('postcode'),
+    country: text('country').default('NG').notNull(),
+    isDefault: integer('is_default', { mode: 'boolean' }).default(false).notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [
+    index('idx_addresses_customer').on(table.customerId),
+    index('idx_addresses_default').on(table.customerId, table.isDefault),
+  ]
+);
+
+export const discounts = sqliteTable(
+  'discounts',
+  {
+    id: text('id').primaryKey(),
+    code: text('code').notNull().unique(),
+    // 'percent' uses percentBp; 'fixed' uses amount. Two columns keeps the unit
+    // honest — a single `value` would silently mean bp or kobo depending on type.
+    type: text('type', { enum: ['percent', 'fixed'] })
+      .default('percent')
+      .notNull(),
+    percentBp: percent('percent_bp'),
+    amount: money('amount_minor'),
+    minOrder: money('min_order_minor').default(0).notNull(),
+    usageLimit: integer('usage_limit'),
+    usedCount: integer('used_count').default(0).notNull(),
+    startsAt: integer('starts_at', { mode: 'timestamp' }),
+    expiresAt: integer('expires_at', { mode: 'timestamp' }),
+    isActive: integer('is_active', { mode: 'boolean' }).default(true).notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [index('idx_discounts_active').on(table.isActive)]
+);
+
+export const orders = sqliteTable(
+  'orders',
+  {
+    id: text('id').primaryKey(),
+    // Human-facing reference shown to staff. Always unique.
+    orderNumber: text('order_number').notNull().unique(),
+    // Storefront's idempotency key. A repeated webhook returns the existing
+    // order instead of creating a second one.
+    externalId: text('external_id').unique(),
+    customerId: text('customer_id').references(() => customers.id, {
+      onDelete: 'set null',
+    }),
+    deliveryAddressId: text('delivery_address_id').references(
+      () => addresses.id,
+      { onDelete: 'set null' }
+    ),
+    // Snapshot so deleting an address never erases where a parcel went.
+    deliveryAddressJson: text('delivery_address_json', { mode: 'json' }),
+    status: text('status', {
+      enum: [
+        'draft',
+        'confirmed',
+        'pending',
+        'paid',
+        'payment_review',
+        'fulfilled',
+        'cancelled',
+        'refunded',
+        'closed',
+      ],
+    })
+      .default('pending')
+      .notNull(),
+    channel: text('channel').default('storefront').notNull(),
+    paymentStatus: text('payment_status', {
+      enum: ['pending', 'paid', 'failed', 'refunded', 'partial'],
+    })
+      .default('pending')
+      .notNull(),
+    paymentProvider: text('payment_provider'),
+    sessionId: text('session_id'),
+    discountId: text('discount_id').references(() => discounts.id, {
+      onDelete: 'set null',
+    }),
+    currency: text('currency').default('NGN').notNull(),
+    subtotal: money('subtotal_minor').default(0).notNull(),
+    discount: money('discount_minor').default(0).notNull(),
+    delivery: money('delivery_minor').default(0).notNull(),
+    total: money('total_minor').default(0).notNull(),
+    amountMismatch: integer('amount_mismatch', { mode: 'boolean' })
+      .default(false)
+      .notNull(),
+    notes: text('notes'),
+    fulfilledAt: integer('fulfilled_at', { mode: 'timestamp' }),
+    cancelledAt: integer('cancelled_at', { mode: 'timestamp' }),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [
+    index('idx_orders_customer').on(table.customerId),
+    index('idx_orders_status').on(table.status),
+    index('idx_orders_payment_status').on(table.paymentStatus),
+    index('idx_orders_created').on(table.createdAt),
+  ]
+);
+
+export const orderItems = sqliteTable(
+  'order_items',
+  {
+    id: text('id').primaryKey(),
+    orderId: text('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    // Nullable: deleting a product must not delete the sale that included it.
+    productId: text('product_id').references(() => products.id, {
+      onDelete: 'set null',
+    }),
+    variantId: text('variant_id').references(() => productVariants.id, {
+      onDelete: 'set null',
+    }),
+    productName: text('product_name').notNull(),
+    variantName: text('variant_name'),
+    sku: text('sku'),
+    quantity: quantity('quantity_milli').notNull(),
+    unitPrice: money('unit_price_minor').notNull(),
+    listUnitPrice: money('list_unit_price_minor'),
+    priceOverrideReason: text('price_override_reason'),
+    lineTotal: money('line_total_minor').notNull(),
+    costPrice: money('cost_price_minor'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [
+    index('idx_order_items_order').on(table.orderId),
+    index('idx_order_items_product').on(table.productId),
+    index('idx_order_items_variant').on(table.variantId),
+  ]
+);
+
+export const payments = sqliteTable(
+  'payments',
+  {
+    id: text('id').primaryKey(),
+    orderId: text('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    customerId: text('customer_id').references(() => customers.id, {
+      onDelete: 'set null',
+    }),
+    provider: text('provider').default('paystack').notNull(),
+    // The double-charge guard. A repeated webhook hits this unique index and
+    // returns the existing order instead of posting stock twice.
+    reference: text('reference').notNull().unique(),
+    amount: money('amount_minor').notNull(),
+    currency: text('currency').default('NGN').notNull(),
+    status: text('status', {
+      enum: ['succeeded', 'failed', 'refunded'],
+    })
+      .default('succeeded')
+      .notNull(),
+    channel: text('channel'),
+    paidAt: integer('paid_at', { mode: 'timestamp' }),
+    rawPayload: text('raw_payload'),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [
+    index('idx_payments_order').on(table.orderId),
+    index('idx_payments_customer').on(table.customerId),
+  ]
+);
+
+export const returns = sqliteTable(
+  'returns',
+  {
+    id: text('id').primaryKey(),
+    orderId: text('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    reason: text('reason'),
+    status: text('status', {
+      enum: ['requested', 'approved', 'received', 'refunded', 'rejected'],
+    })
+      .default('requested')
+      .notNull(),
+    refundAmount: money('refund_amount_minor').default(0).notNull(),
+    createdBy: text('created_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+    updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [
+    index('idx_returns_order').on(table.orderId),
+    index('idx_returns_status').on(table.status),
+  ]
+);
+
+export const returnItems = sqliteTable(
+  'return_items',
+  {
+    id: text('id').primaryKey(),
+    returnId: text('return_id')
+      .notNull()
+      .references(() => returns.id, { onDelete: 'cascade' }),
+    orderItemId: text('order_item_id')
+      .notNull()
+      .references(() => orderItems.id, { onDelete: 'cascade' }),
+    quantity: quantity('quantity_milli').notNull(),
+    // true -> stock is added back; false -> the item is damaged and written off.
+    restock: integer('restock', { mode: 'boolean' }).default(false).notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(
+      () => new Date()
+    ),
+  },
+  (table) => [
+    index('idx_return_items_return').on(table.returnId),
+    index('idx_return_items_order_item').on(table.orderItemId),
+  ]
+);
+
+// ============================================================================
+// SALES RELATIONS
+// ============================================================================
+
+export const customersRelations = relations(customers, ({ many }) => ({
+  addresses: many(addresses),
+  orders: many(orders),
+  payments: many(payments),
+}));
+
+export const addressesRelations = relations(addresses, ({ one, many }) => ({
+  customer: one(customers, {
+    fields: [addresses.customerId],
+    references: [customers.id],
+  }),
+  orders: many(orders),
+}));
+
+export const discountsRelations = relations(discounts, ({ many }) => ({
+  orders: many(orders),
+}));
+
+export const ordersRelations = relations(orders, ({ one, many }) => ({
+  customer: one(customers, {
+    fields: [orders.customerId],
+    references: [customers.id],
+  }),
+  deliveryAddress: one(addresses, {
+    fields: [orders.deliveryAddressId],
+    references: [addresses.id],
+  }),
+  discount: one(discounts, {
+    fields: [orders.discountId],
+    references: [discounts.id],
+  }),
+  items: many(orderItems),
+  payments: many(payments),
+  returns: many(returns),
+}));
+
+export const orderItemsRelations = relations(orderItems, ({ one, many }) => ({
+  order: one(orders, {
+    fields: [orderItems.orderId],
+    references: [orders.id],
+  }),
+  product: one(products, {
+    fields: [orderItems.productId],
+    references: [products.id],
+  }),
+  variant: one(productVariants, {
+    fields: [orderItems.variantId],
+    references: [productVariants.id],
+  }),
+  returnItems: many(returnItems),
+}));
+
+export const paymentsRelations = relations(payments, ({ one }) => ({
+  order: one(orders, {
+    fields: [payments.orderId],
+    references: [orders.id],
+  }),
+  customer: one(customers, {
+    fields: [payments.customerId],
+    references: [customers.id],
+  }),
+}));
+
+export const returnsRelations = relations(returns, ({ one, many }) => ({
+  order: one(orders, {
+    fields: [returns.orderId],
+    references: [orders.id],
+  }),
+  createdByUser: one(users, {
+    fields: [returns.createdBy],
+    references: [users.id],
+  }),
+  items: many(returnItems),
+}));
+
+export const returnItemsRelations = relations(returnItems, ({ one }) => ({
+  return: one(returns, {
+    fields: [returnItems.returnId],
+    references: [returns.id],
+  }),
+  orderItem: one(orderItems, {
+    fields: [returnItems.orderItemId],
+    references: [orderItems.id],
+  }),
+}));
+
+export type Customer = typeof customers.$inferSelect;
+export type NewCustomer = typeof customers.$inferInsert;
+
+export type Address = typeof addresses.$inferSelect;
+export type NewAddress = typeof addresses.$inferInsert;
+
+export type Discount = typeof discounts.$inferSelect;
+export type NewDiscount = typeof discounts.$inferInsert;
+
+export type Order = typeof orders.$inferSelect;
+export type NewOrder = typeof orders.$inferInsert;
+
+export type OrderItem = typeof orderItems.$inferSelect;
+export type NewOrderItem = typeof orderItems.$inferInsert;
+
+export type Payment = typeof payments.$inferSelect;
+export type NewPayment = typeof payments.$inferInsert;
+
+export type Return = typeof returns.$inferSelect;
+export type NewReturn = typeof returns.$inferInsert;
+
+export type ReturnItem = typeof returnItems.$inferSelect;
+export type NewReturnItem = typeof returnItems.$inferInsert;

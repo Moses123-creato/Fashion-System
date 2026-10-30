@@ -18,7 +18,6 @@ export default defineEventHandler(async (event) => {
     where: eq(products.id, id),
     with: {
       category: true,
-      tax: true,
       supplier: true,
     },
   });
@@ -31,7 +30,6 @@ export default defineEventHandler(async (event) => {
     where: eq(productVariants.productId, id),
     with: {
       supplier: true,
-      tax: true,
     },
   });
 

@@ -1,4 +1,9 @@
 import { sql, eq, and, desc, gte } from 'drizzle-orm';
+import {
+  effectiveStockMilli,
+  effectiveStockMinMilli,
+  effectiveStockValueMinor,
+} from '~~/server/utils/stock';
 
 export default defineEventHandler(async (event) => {
   const db = useDB();
@@ -8,12 +13,17 @@ export default defineEventHandler(async (event) => {
 
   // Review period (spec 005 §7). Drives the "what was used" figures, which are a
   // flow over time, unlike the valuation cards which are a snapshot.
-  const period = getQuery(event).period === '30d' || getQuery(event).period === 'quarter' ? getQuery(event).period : 'month';
+  const requestedPeriod = String(getQuery(event).period ?? 'month');
+  const period = ['month', '30d', '90d', '12m'].includes(requestedPeriod)
+    ? requestedPeriod
+    : 'month';
   const periodStart = new Date();
   if (period === '30d') {
     periodStart.setDate(periodStart.getDate() - 30);
-  } else if (period === 'quarter') {
+  } else if (period === '90d') {
     periodStart.setMonth(periodStart.getMonth() - 3);
+  } else if (period === '12m') {
+    periodStart.setMonth(periodStart.getMonth() - 12);
   } else {
     periodStart.setDate(1); // start of this calendar month
   }
@@ -109,22 +119,20 @@ export default defineEventHandler(async (event) => {
       name: tables.products.name,
       // ⚠️ Raw SQL bypasses the unit types. kobo × milli-units, so divide by
       // 100 × 1000 to get naira.
-      stockValue: sql<number>`(${tables.products.costPrice} * ${tables.products.stockQuantity}) / 100000.0`,
+      stockValue: sql<number>`(${effectiveStockValueMinor}) / 100000.0`,
     })
     .from(tables.products)
     .where(eq(tables.products.isActive, true))
-    .orderBy(
-      desc(sql`${tables.products.costPrice} * ${tables.products.stockQuantity}`)
-    )
+    .orderBy(desc(effectiveStockValueMinor))
     .limit(10);
 
   const stockLevelsResult = await db
     .select({
       stockStatus: sql<string>`
         CASE 
-          WHEN ${tables.products.stockQuantity} = 0 THEN 'out_of_stock'
-          WHEN ${tables.products.stockQuantity} <= ${tables.products.stockMin} THEN 'low_stock'
-          WHEN ${tables.products.stockMax} IS NOT NULL AND ${tables.products.stockQuantity} >= ${tables.products.stockMax} THEN 'overstock'
+          WHEN ${effectiveStockMilli} = 0 THEN 'out_of_stock'
+          WHEN ${effectiveStockMilli} <= ${effectiveStockMinMilli} THEN 'low_stock'
+          WHEN ${tables.products.stockMax} IS NOT NULL AND ${effectiveStockMilli} >= ${tables.products.stockMax} THEN 'overstock'
           ELSE 'normal'
         END
       `,
@@ -133,12 +141,87 @@ export default defineEventHandler(async (event) => {
     .from(tables.products)
     .where(eq(tables.products.isActive, true)).groupBy(sql`
       CASE 
-        WHEN ${tables.products.stockQuantity} = 0 THEN 'out_of_stock'
-        WHEN ${tables.products.stockQuantity} <= ${tables.products.stockMin} THEN 'low_stock'
-        WHEN ${tables.products.stockMax} IS NOT NULL AND ${tables.products.stockQuantity} >= ${tables.products.stockMax} THEN 'overstock'
+        WHEN ${effectiveStockMilli} = 0 THEN 'out_of_stock'
+        WHEN ${effectiveStockMilli} <= ${effectiveStockMinMilli} THEN 'low_stock'
+        WHEN ${tables.products.stockMax} IS NOT NULL AND ${effectiveStockMilli} >= ${tables.products.stockMax} THEN 'overstock'
         ELSE 'normal'
       END
     `);
+
+  // Sales are read from the order tables, never reconstructed from current
+  // product prices, so historic revenue stays correct after a price change.
+  const salesByDay = await db
+    .select({
+      date: sql<string>`date(${tables.orders.createdAt}, 'unixepoch')`,
+      // ⚠️ Raw SQL bypasses the money type. total is kobo -> naira.
+      revenue: sql<number>`SUM(${tables.orders.total}) / 100.0`,
+      orders: sql<number>`count(*)`,
+    })
+    .from(tables.orders)
+    .where(
+      and(
+        sql`${tables.orders.status} IN ('paid','fulfilled','closed')`,
+        gte(tables.orders.createdAt, thirtyDaysAgo)
+      )
+    )
+    .groupBy(sql`date(${tables.orders.createdAt}, 'unixepoch')`)
+    .orderBy(sql`date(${tables.orders.createdAt}, 'unixepoch')`);
+
+  const salesChart = processSalesByDay(salesByDay);
+
+  const topSellingProducts = await db
+    .select({
+      productName: tables.orderItems.productName,
+      // ⚠️ Raw SQL: quantity is milli-units, line_total is kobo.
+      quantity: sql<number>`SUM(${tables.orderItems.quantity}) / 1000.0`,
+      revenue: sql<number>`SUM(${tables.orderItems.lineTotal}) / 100.0`,
+    })
+    .from(tables.orderItems)
+    .innerJoin(tables.orders, eq(tables.orderItems.orderId, tables.orders.id))
+    .where(
+      and(
+        sql`${tables.orders.status} IN ('paid','fulfilled','closed')`,
+        gte(tables.orders.createdAt, periodStart)
+      )
+    )
+    .groupBy(tables.orderItems.productName)
+    .orderBy(desc(sql`SUM(${tables.orderItems.lineTotal})`))
+    .limit(8);
+
+  const marginRow = await db
+    .select({
+      // ⚠️ Raw SQL: line_total and cost_price * quantity are kobo.
+      revenue: sql<number>`SUM(${tables.orderItems.lineTotal}) / 100.0`,
+      cost: sql<number>`SUM(COALESCE(${tables.orderItems.costPrice}, 0) * ${tables.orderItems.quantity}) / 100.0`,
+    })
+    .from(tables.orderItems)
+    .innerJoin(tables.orders, eq(tables.orderItems.orderId, tables.orders.id))
+    .where(
+      and(
+        sql`${tables.orders.status} IN ('paid','fulfilled','closed')`,
+        gte(tables.orders.createdAt, periodStart)
+      )
+    );
+
+  const marginRevenue = Number(marginRow[0]?.revenue ?? 0);
+  const marginCost = Number(marginRow[0]?.cost ?? 0);
+  const salesMargin = {
+    revenue: Math.round(marginRevenue * 100) / 100,
+    cost: Math.round(marginCost * 100) / 100,
+    profit: Math.round((marginRevenue - marginCost) * 100) / 100,
+    percent:
+      marginRevenue > 0
+        ? Math.round(((marginRevenue - marginCost) / marginRevenue) * 1000) / 10
+        : 0,
+  };
+
+  const orderStatusSplit = await db
+    .select({
+      status: tables.orders.status,
+      count: sql<number>`count(*)`,
+    })
+    .from(tables.orders)
+    .groupBy(tables.orders.status);
 
   const movementsByType = await db
     .select({
@@ -154,12 +237,22 @@ export default defineEventHandler(async (event) => {
 
   return {
     movementsChart: movementsChartData,
+    salesChart,
+    salesMargin,
+    topSellingProducts,
+    orderStatusSplit,
     productsByCategory,
     materialUsage,
     period: {
       key: period,
       label:
-        period === 'month' ? 'This month' : period === '30d' ? 'Last 30 days' : 'Last 3 months',
+        period === 'month'
+          ? 'This month'
+          : period === '30d'
+            ? 'Last 30 days'
+            : period === '90d'
+              ? 'Last 3 months'
+              : 'Last 12 months',
       start: periodStart.toISOString().slice(0, 10),
     },
     periodUsage: {
@@ -207,4 +300,27 @@ function processMovementsByDay(
   const stockOut = dates.map((d) => dateMap.get(d)?.out || 0);
 
   return { labels, stockIn, stockOut };
+}
+
+function processSalesByDay(
+  rows: { date: string; revenue: number; orders: number }[]
+) {
+  const byDate = new Map(rows.map((row) => [row.date, row]));
+  const labels: string[] = [];
+  const revenue: number[] = [];
+  const orders: number[] = [];
+
+  for (let i = 13; i >= 0; i--) {
+    const date = new Date();
+    date.setDate(date.getDate() - i);
+    const key = date.toISOString().split('T')[0];
+    const row = byDate.get(key);
+    labels.push(
+      date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    );
+    revenue.push(Math.round((row?.revenue ?? 0) * 100) / 100);
+    orders.push(Number(row?.orders ?? 0));
+  }
+
+  return { labels, revenue, orders };
 }

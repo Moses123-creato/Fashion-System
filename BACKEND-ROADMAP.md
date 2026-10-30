@@ -1,11 +1,11 @@
 # Stockflow — Backend Roadmap
 
-**Created:** 2026-10-12 · **Last updated:** 2026-07-17
+**Created:** 2026-10-12 · **Last updated:** 2026-10-25
 **Branch:** `new-client-design` @ `cee35f6` (pushed)
 **Database:** Cloudflare D1 (SQLite) via NuxtHub — local dev only so far
 **Deploy target:** Cloudflare Pages via `npm run deploy:cf`
-**Status:** Frontend feature-complete. Backend is **half** built — the inventory
-half is done, the **sales half has not started**.
+**Status:** Frontend feature-complete. Backend inventory **and sales** halves are
+built; the remaining work is deploys, payments, R2 and the test suite.
 
 > This document is the single source of truth for backend work. It records what
 > **exists**, what is **missing**, and the exact order to build the rest.
@@ -33,8 +33,8 @@ verification, not missing features.
 
 | Gap | Why it is not a front-end task |
 |---|---|
-| `/orders` and `/customers` show zeros | ⚠️ **The tables do not exist.** Phase **B4**. |
-| `/analytics` Sales + Orders tabs hidden | ⚠️ **No `orders` table.** Phase **B4**. |
+| `/orders` and `/customers` show live sales data | ✅ **DONE** — B4 landed 2026-10-25 |
+| `/analytics` Sales + Orders tabs | ✅ **DONE** — all three tabs live |
 | Media stored in the database | ⚠️ **D1 is demo-grade.** Phase **B3** — move bytes to R2. |
 
 ⚠️ **The front end is done. What is missing is the data underneath it.**
@@ -43,7 +43,7 @@ verification, not missing features.
 
 # PART 1 — What exists today
 
-## 1.1 Database tables (14 defined, all in one database)
+## 1.1 Database tables (21 defined, all in one database)
 
 | Table | Purpose | Rows now |
 |---|---|---|
@@ -59,10 +59,16 @@ verification, not missing features.
 | `variant_supplier_exclusions` | Supplier skips a variant | 0 |
 | `supplier_price_history` | Price change log | 0 |
 | `selling_price_history` | Selling price change log | 0 |
-| `taxes` | Tax rates | 0 |
 | `stock_movements` | **The only stock ledger.** Quantity in milli-units | 21 |
+| `customers` | Buyer record + aggregates (`order_count`, `total_spent`) | 3 |
+| `addresses` | Delivery addresses, one default per customer | 1 |
+| `orders` | Order header, totals, status, payment status | 3 |
+| `order_items` | Line snapshots — name, SKU, unit price, cost | 3 |
+| `payments` | Provider reference + amount, unique per reference | 3 |
+| `returns` / `return_items` | Return header and restock flags (no API yet) | 0 |
+| `discounts` | Coupon codes, limits, expiry (no API yet) | 0 |
 
-### Migrations — 7 applied
+### Migrations — 8 applied
 
 | # | Migration | What it did |
 |---|---|---|
@@ -73,6 +79,9 @@ verification, not missing features.
 | 0004 | `repair_numeric_text` | Repaired text that had been stored in numeric columns |
 | 0005 | `exact_units` | **Money → kobo, quantity → milli-units, percent → basis points** |
 | 0006 | `backfill_opening_balances` | **Opening balances written into the ledger** |
+| 0007 | `remove_tax` | **Tax feature removed** — `taxes` table and both `tax_id` columns dropped, all data preserved |
+| 0008 | `sales_structure` | **Customers, addresses, orders, order_items, payments, returns, return_items, discounts** — additive, 8 tables + indexes |
+| 0009 | `variant_stock_ownership` | **Moved parent opening stock to the first variant and zeroed the parent** — data-only migration |
 
 ### Exact units — how money and quantity are stored
 
@@ -169,21 +178,22 @@ accident.
 
 ## 1.4 Tables that do NOT exist
 
-⚠️ **The app has no sales side at all.** This is the single biggest gap.
+✅ **The sales tables now exist** (migration `0008_sales_structure`, applied
+2026-10-25). There are no missing sales tables.
 
-| Missing | Needed for | Needed by |
+| Table | State | Needed by |
 |---|---|---|
-| `customers` | Customer records | `/customers`, every order |
-| `addresses` | Delivery address | Checkout, orders |
-| `orders` | Order header, totals, status | `/orders`, dashboard sales |
-| `order_items` | Line items, qty, price snapshot | `/orders`, revenue |
-| `payments` | Paystack reference + status | Order settlement |
-| `returns` | Return + restock | `/returns` — **client removed this page** |
-| `discounts` / `coupons` | Price reduction | Checkout — **client deferred** |
+| `customers` | ✅ created | `/customers`, every order |
+| `addresses` | ✅ created | Checkout, orders |
+| `orders` | ✅ created | `/orders`, dashboard sales |
+| `order_items` | ✅ created | `/orders`, revenue |
+| `payments` | ✅ created | Order settlement |
+| `returns` / `return_items` | ✅ created, **no API yet** | Future returns flow |
+| `discounts` | ✅ created, **no API yet** | Future checkout discount |
 
 ⚠️ **`/returns` and `/purchases` were removed from the nav by client decision**
-(2026-10-14). The `returns` and `purchases` tables are therefore **not required**
-for the current scope. The other seven are.
+(2026-10-14). The tables exist for future use; no screens or APIs are required
+for the current scope.
 
 ## 1.5 Known data-type blockers — ✅ RESOLVED
 
@@ -260,25 +270,23 @@ Each phase ends with something verifiable. Do them in order.
 | **B1** | Multi-tenancy — one DB per client | ⬜ not started | ~4 hrs |
 | **B2** | Exact money + quantity, ledger truth | ✅ **DONE** 2026-07-17 | — |
 | **B3** | R2 storage (bytes out of the database) | ⬜ not started | ~2 hrs |
-| **B4** | **Sales tables** — orders, customers, payments | ⬜ not started | ~5 hrs |
+| **B4** | **Sales tables** — orders, customers, payments | ✅ **DONE (backend)** 2026-10-25 | UI form/detail backlog |
 | **B5** | Paystack payments | ⬜ not started | ~3 hrs |
 | **B6** | Purchases | ⬜ not started | ~3 hrs |
 | **B7** | Deploy to Cloudflare | ⬜ not started | ~2 hrs |
 | | **Also outstanding** | | |
-| | **The test suite** — 52 invariants described, **0 written** | ⬜ not started | ~6–8 hrs |
+| | **The test suite** — 70 invariants described, **0 written** | ⬜ not started | ~6–8 hrs |
 
 ⚠️ **The inventory half of the backend is done.** Products, stock, the ledger,
 suppliers, media, the dashboard aggregates, and the exactness of the numbers are
 all built and verified.
 
-⚠️ **The sales half has not started.** There is no `orders` table, so the app
-cannot take an order, and `/orders` and `/customers` are empty shells waiting on
-B4.
+⚠️ **The sales half is built.** Orders, customers, addresses and payments are
+live; `/orders` and `/customers` read real data and `/analytics` has all tabs.
 
-⚠️ **Recommended order from here:** **B4** (sales tables) → **B7** (deploy) →
-**B3** (R2) → **B5** (payments) → **B1** (multi-tenancy) → the test suite.
-B4 first because it is the largest gap and everything else is smaller without it.
-Deploy early so each step is proven in the real environment.
+⚠️ **Recommended order from here:** **B7** (deploy) → **B3** (R2) → **B5**
+(payments) → **B1** (multi-tenancy) → the test suite. Deploy early so each step
+is proven in the real environment.
 
 ---
 
@@ -401,7 +409,7 @@ every balance. See `Debug/backend.md` 016.
       against a balance of 2.25 → one 200, one 409, final balance 0. Repeated
       5 times, 5/5 passed.
 
-⚠️ **Never edit an already-applied migration.** `0000` through `0006` are applied.
+⚠️ **Never edit an already-applied migration.** `0000` through `0008` are applied.
 New work gets a new file.
 
 **Verified:** `Debug/backend.md` 016 · `Test/front-end/test.md` run 12.
@@ -447,13 +455,17 @@ and the browser uploads straight to storage. The client only drags a file.
 
 ---
 
-## B4 — Sales tables ⬜ **NOT STARTED** — the big one
+## B4 — Sales tables ✅ **DONE** 2026-10-25
+
+⚠️ **Backend-complete.** The manual order form and sales detail/action screens
+are still front-end backlog; every API they need is live.
 
 **Goal:** orders, customers, payments. Unlocks the 6 dead routes.
 
-Migration `migrations/0004_sales.sql` — **additive**, 8 new tables:
+Migration `0008_sales_structure.sql` — **additive**, 8 new tables (0007 is
+`remove_tax`, applied):
 
-- [ ] `customers` — name, phone, email, address, `notes`, timestamps
+- [x] `customers` — name, phone, email, address, `notes`, timestamps
       ⚠️ **PII VISIBILITY IS BUILT INTO THE SCHEMA, NOT ADDED LATER.**
       Decided 2026-10-17: staff (`member`) sees the customer's **name and order
       history** (order count, total spent, last order) but **NOT** phone, email or
@@ -463,25 +475,41 @@ Migration `migrations/0004_sales.sql` — **additive**, 8 new tables:
       (absent, not null, not blank). A blank value is indistinguishable from
       "we have no phone number" and leaks that it was redacted.
       Manifest invariant: `INV-X-009`.
-- [ ] `addresses` — customer, line1, city, state, country, is_default
-- [ ] `orders` — `order_number`, customer, status, subtotal/discount/tax/total
-      **all money as integer minor units** (per B2)
-- [ ] `order_items` — order, product, variant, `quantity` (per B2), unit price snapshot
+- [x] `addresses` — customer, line1, city, state, country, is_default
+- [x] `orders` — `order_number`, customer, status, subtotal/discount/shipping/total
+      **all money as integer minor units** (per B2); no tax
+- [x] `order_items` — order, product, variant, `quantity` (per B2), unit price snapshot
       ⚠️ snapshot the price — never read live price for a historic order
-- [ ] `payments` — order, provider (`paystack`), reference, amount, status, paid_at
-- [ ] `returns` — order, item, reason, qty, restocked flag
-- [ ] `discounts` / `coupons` — code, type (percent/fixed), value, limits, expiry
+- [x] `payments` — order, provider (`paystack` / `manual`), reference, amount, status, paid_at
+- [x] `returns` — order, item, reason, qty, restocked flag
+- [x] `discounts` / `coupons` — code, type (percent/fixed), value, limits, expiry
 
 Plus:
-- [ ] API: CRUD for customers, addresses, orders
-- [ ] Stock effect: placing an order writes to `stock_movements` (`Purpose: Sale`)
-- [ ] Order status transitions: draft → confirmed → paid → fulfilled → closed
-- [ ] Dashboard revenue queries read from `orders`, not live prices
+- [x] API: order create/read/update, customer read/update, address CRUD.
+      A standalone customer create endpoint is deliberately absent; orders create
+      or match customers. The staff order form is still pending.
+- [x] PII projection + role-aware search: members see no contact fields, and
+      searching a hidden email/phone returns no match (`Debug/backend.md` 021)
+- [x] Stock effect: placing an order writes to `stock_movements` (`Purpose: Sale`)
+- [x] Order status transitions: draft/confirmed/pending → paid; paid →
+      fulfilled → closed; cancellation allowed until closed. `payment_review` is
+      a transient claim state
+- [x] Dashboard revenue queries read from `orders`, not live prices
 - [x] Frontend F1: `/inventory`, `/orders`, `/customers`, `/analytics` built (2026-10-14)
       ⚠️ `/returns` and `/purchases` were **removed by client decision** — do not build them.
       `/analytics` is one page with Sales / Orders / Inventory tabs, not three routes.
 
 **Done when:** an order reduces stock and shows up in the dashboard.
+
+✅ **Verified 2026-10-25:** paid order `SF-261025-53775F` reduced Royal Gown stock
+10 → 8 and wrote an `out` movement; revenue appears in `/api/dashboard/stats` and
+`/api/dashboard/charts`; cancelling restored stock via a `return` movement.
+Idempotent `externalId` retry returned the same order and did **not** deduct twice.
+Two parallel `PUT paid` requests now resolve to one 200 and one 409 with a single
+`out` movement; an atomic status claim prevents the loser from restoring the
+winner's stock. Failed/mismatched payments are rejected before an order is
+written. A member searching a hidden email or phone gets **0 results**, while an
+admin gets the match; see `Debug/backend.md` 021.
 
 ---
 

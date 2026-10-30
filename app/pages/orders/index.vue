@@ -1,38 +1,54 @@
 <script setup lang="ts">
-interface OrderItem {
+import type { OrderStatus } from '~/utils/orders';
+
+interface OrderRow {
   id: string;
   orderNumber: string;
   customerName: string;
   createdAt: string | null;
   itemCount: number;
   total: number;
-  status: 'draft' | 'confirmed' | 'paid' | 'fulfilled' | 'cancelled';
+  status: OrderStatus;
+  paymentStatus: string;
+  channel: string;
+}
+
+interface OrdersResponse {
+  stats: {
+    totalOrders: number;
+    revenue: number;
+    averageOrderValue: number;
+    awaitingFulfilment: number;
+  };
+  orders: OrderRow[];
 }
 
 const { settings } = useSettings();
+const { canEdit } = useAuth();
 
-// `settings` is null until the fetch resolves, and the first render
-// happens on the server. Reading currency directly crashed
-// SSR with "Cannot read properties of null".
 const currency = computed(() => settings.value?.currency || 'NGN');
 
 const search = ref('');
-const status = ref<'all' | OrderItem['status']>('all');
+const status = ref<'all' | OrderStatus>('all');
 
-// ⚠️ The `orders` table does not exist yet (BACKEND-ROADMAP.md B4). Until it
-// lands there is nothing to list, so this renders an honest empty state rather
-// than fake rows. The moment B4 ships, replace this with a useFetch and the rest
-// of the page works unchanged.
-const rows = computed<OrderItem[]>(() => []);
+const { data, pending, refresh } = await useFetch<OrdersResponse>('/api/orders', {
+  key: 'orders-list',
+  query: { search, status },
+  watch: [search, status],
+});
 
+const stats = computed(
+  () =>
+    data.value?.stats ?? {
+      totalOrders: 0,
+      revenue: 0,
+      averageOrderValue: 0,
+      awaitingFulfilment: 0,
+    }
+);
 
-const STATUSES = [
-  { value: 'all', label: 'All orders' },
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'fulfilled', label: 'Fulfilled' },
-  { value: 'cancelled', label: 'Cancelled' },
-] as const;
+const rows = computed<OrderRow[]>(() => data.value?.orders ?? []);
+
 </script>
 
 <template>
@@ -42,14 +58,30 @@ const STATUSES = [
       <div>
         <h1 class="text-2xl font-semibold tracking-tight text-gray-900">Orders</h1>
         <p class="mt-1 text-sm text-gray-500">
-          Orders placed on your storefront, from checkout to delivery.
+          Storefront and manual orders, from checkout to delivery.
         </p>
       </div>
 
-      <UiButton variant="secondary" disabled title="Available once orders are enabled">
-        <Icon name="lucide:download" class="mr-1.5 h-4 w-4" />
-        Export
-      </UiButton>
+      <div class="flex flex-wrap items-center gap-2">
+        <UiButton
+          v-if="canEdit"
+          variant="primary"
+          @click="navigateTo('/orders/new')"
+        >
+          <Icon name="lucide:plus" class="mr-1.5 h-4 w-4" />
+          New order
+        </UiButton>
+
+        <UiButton
+          variant="secondary"
+          :disabled="pending"
+          title="Reload orders"
+          @click="refresh()"
+        >
+          <Icon name="lucide:refresh-cw" class="mr-1.5 h-4 w-4" />
+          Refresh
+        </UiButton>
+      </div>
     </div>
 
     <!-- Stats -->
@@ -63,7 +95,9 @@ const STATUSES = [
             <Icon name="lucide:shopping-bag" class="h-4 w-4" />
           </span>
         </div>
-        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">0</p>
+        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">
+          {{ stats.totalOrders.toLocaleString() }}
+        </p>
         <p class="mt-1 text-xs text-gray-500">all time</p>
       </div>
 
@@ -77,7 +111,7 @@ const STATUSES = [
           </span>
         </div>
         <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">
-          {{ formatMoney(0, { currency: currency }) }}
+          {{ formatMoney(stats.revenue, { currency: currency }) }}
         </p>
         <p class="mt-1 text-xs text-gray-500">from paid orders</p>
       </div>
@@ -92,9 +126,9 @@ const STATUSES = [
           </span>
         </div>
         <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">
-          {{ formatMoney(0, { currency: currency }) }}
+          {{ formatMoney(stats.averageOrderValue, { currency: currency }) }}
         </p>
-        <p class="mt-1 text-xs text-gray-500">per order</p>
+        <p class="mt-1 text-xs text-gray-500">per paid order</p>
       </div>
 
       <div class="rounded-xl border border-gray-200 bg-surface p-5">
@@ -106,7 +140,9 @@ const STATUSES = [
             <Icon name="lucide:clock" class="h-4 w-4" />
           </span>
         </div>
-        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">0</p>
+        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">
+          {{ stats.awaitingFulfilment.toLocaleString() }}
+        </p>
         <p class="mt-1 text-xs text-gray-500">paid but not shipped</p>
       </div>
     </div>
@@ -119,17 +155,15 @@ const STATUSES = [
           type="search"
           placeholder="Search order number or customer…"
           aria-label="Search orders"
-          disabled
         />
       </div>
 
       <select
         v-model="status"
         aria-label="Filter by order status"
-        disabled
-        class="rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm text-gray-500 hover:bg-gray-100 focus:border-primary-600 focus:outline-none"
+        class="rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 focus:border-primary-600 focus:outline-none"
       >
-        <option v-for="s in STATUSES" :key="s.value" :value="s.value">
+        <option v-for="s in ORDER_STATUS_OPTIONS" :key="s.value" :value="s.value">
           {{ s.label }}
         </option>
       </select>
@@ -139,24 +173,75 @@ const STATUSES = [
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-surface">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 py-4">
         <h2 class="text-base font-semibold text-gray-900">All orders</h2>
-        <p class="text-xs text-gray-500">0 orders</p>
+        <p class="text-xs text-gray-500">
+          {{ pending ? 'Loading…' : `${rows.length} orders` }}
+        </p>
       </div>
 
-      <div v-if="rows.length === 0" class="px-5 py-16 text-center">
+      <div v-if="pending && !rows.length" class="px-5 py-16 text-center">
+        <Icon name="lucide:loader-circle" class="mx-auto h-5 w-5 animate-spin text-gray-400" />
+        <p class="mt-3 text-sm text-gray-500">Loading orders…</p>
+      </div>
+
+      <div v-else-if="rows.length === 0" class="px-5 py-16 text-center">
         <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gray-100">
           <Icon name="lucide:shopping-bag" class="h-5 w-5 text-gray-500" />
         </span>
         <p class="mt-4 text-sm font-medium text-gray-900">No orders yet</p>
         <p class="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-gray-500">
-          Orders appear here automatically when a customer checks out on your
-          storefront. Nothing to add by hand.
+          Orders appear here automatically when a customer checks out, or when you
+          record a manual sale.
         </p>
-        <p
-          class="mx-auto mt-4 max-w-sm rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-[11px] text-gray-500"
-        >
-          This screen is ready. It starts receiving orders once order storage is
-          connected.
-        </p>
+      </div>
+
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="border-b border-gray-200 bg-gray-50/80">
+            <tr class="text-[11px] uppercase tracking-wider text-gray-500">
+              <th class="px-5 py-3 font-medium">Order</th>
+              <th class="px-5 py-3 font-medium">Customer</th>
+              <th class="px-5 py-3 font-medium">Items</th>
+              <th class="px-5 py-3 font-medium">Total</th>
+              <th class="px-5 py-3 font-medium">Status</th>
+              <th class="px-5 py-3 font-medium">Date</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            <tr
+              v-for="order in rows"
+              :key="order.id"
+              class="cursor-pointer hover:bg-gray-50"
+              @click="navigateTo(`/orders/${order.id}`)"
+            >
+              <td class="whitespace-nowrap px-5 py-3.5 font-medium">
+                <NuxtLink
+                  :to="`/orders/${order.id}`"
+                  class="text-gray-900 hover:text-primary-600"
+                >
+                  {{ order.orderNumber }}
+                </NuxtLink>
+              </td>
+              <td class="px-5 py-3.5 text-gray-600">{{ order.customerName }}</td>
+              <td class="px-5 py-3.5 tabular-nums text-gray-600">
+                {{ order.itemCount }}
+              </td>
+              <td class="whitespace-nowrap px-5 py-3.5 tabular-nums text-gray-900">
+                {{ formatMoney(order.total, { currency: currency }) }}
+              </td>
+              <td class="px-5 py-3.5">
+                <span
+                  class="inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-medium"
+                  :class="orderStatusMeta(order.status).class"
+                >
+                  {{ orderStatusMeta(order.status).label }}
+                </span>
+              </td>
+              <td class="whitespace-nowrap px-5 py-3.5 text-gray-500">
+                {{ formatOrderDate(order.createdAt) }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
   </div>

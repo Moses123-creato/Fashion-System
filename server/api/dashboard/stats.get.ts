@@ -1,4 +1,9 @@
-import { eq, sql, lte, desc } from 'drizzle-orm';
+import { eq, sql, desc, getTableColumns } from 'drizzle-orm';
+import {
+  effectiveStockMilli,
+  effectiveStockMinMilli,
+  effectiveStockValueMinor,
+} from '~~/server/utils/stock';
 
 export default defineEventHandler(async () => {
   const db = useDB();
@@ -15,14 +20,55 @@ export default defineEventHandler(async () => {
     .where(eq(tables.suppliers.isActive, true));
   const totalSuppliers = totalSuppliersResult[0]?.count ?? 0;
 
-  const lowStockProducts = await db
-    .select()
+  const salesRow = await db
+    .select({
+      totalOrders: sql<number>`count(*)`,
+      // ⚠️ Raw SQL bypasses the money column type. kobo -> naira.
+      totalRevenue: sql<number>`COALESCE(SUM(CASE WHEN ${tables.orders.status} IN ('paid','fulfilled','closed') THEN ${tables.orders.total} ELSE 0 END) / 100.0, 0)`,
+      paidOrders: sql<number>`COALESCE(SUM(CASE WHEN ${tables.orders.status} IN ('paid','fulfilled','closed') THEN 1 ELSE 0 END), 0)`,
+      awaitingFulfilment: sql<number>`COALESCE(SUM(CASE WHEN ${tables.orders.status} = 'paid' THEN 1 ELSE 0 END), 0)`,
+    })
+    .from(tables.orders);
+
+  const sales = salesRow[0] ?? {
+    totalOrders: 0,
+    totalRevenue: 0,
+    paidOrders: 0,
+    awaitingFulfilment: 0,
+  };
+
+  const customerRow = await db
+    .select({ totalCustomers: sql<number>`count(*)` })
+    .from(tables.customers);
+
+  const totalCustomers = customerRow[0]?.totalCustomers ?? 0;
+
+  const recentOrders = await db.query.orders.findMany({
+    limit: 5,
+    orderBy: [desc(tables.orders.createdAt)],
+    with: { customer: { columns: { name: true } } },
+  });
+
+  const lowStockRow = await db
+    .select({ count: sql<number>`count(*)` })
     .from(tables.products)
     .where(
-      sql`${tables.products.stockQuantity} <= ${tables.products.stockMin} AND ${tables.products.isActive} = 1`
+      sql`${effectiveStockMilli} <= ${effectiveStockMinMilli} AND ${tables.products.isActive} = 1`
+    );
+  const lowStockCount = lowStockRow[0]?.count ?? 0;
+
+  const lowStockProducts = await db
+    .select({
+      ...getTableColumns(tables.products),
+      stockQuantity: effectiveStockMilli,
+      stockMin: effectiveStockMinMilli,
+    })
+    .from(tables.products)
+    .where(
+      sql`${effectiveStockMilli} <= ${effectiveStockMinMilli} AND ${tables.products.isActive} = 1`
     )
+    .orderBy(effectiveStockMilli)
     .limit(5);
-  const lowStockCount = lowStockProducts.length;
 
   // Valuation is split by product type (spec 005, decision #8). The client does
   // not want raw materials and sellable garments summed together, so they are
@@ -33,7 +79,7 @@ export default defineEventHandler(async () => {
       productType: tables.products.productType,
       // ⚠️ Raw SQL bypasses the unit types. kobo × milli-units, so divide by
       // 100 × 1000 to get naira.
-      total: sql<number>`COALESCE(SUM(${tables.products.costPrice} * ${tables.products.stockQuantity}) / 100000.0, 0)`,
+      total: sql<number>`COALESCE(SUM(${effectiveStockValueMinor}) / 100000.0, 0)`,
     })
     .from(tables.products)
     .where(eq(tables.products.isActive, true))
@@ -79,6 +125,17 @@ export default defineEventHandler(async () => {
 
   return {
     totalProducts,
+    totalCustomers,
+    totalOrders: Number(sales.totalOrders ?? 0),
+    totalRevenue: Math.round(Number(sales.totalRevenue ?? 0) * 100) / 100,
+    averageOrderValue:
+      Number(sales.paidOrders ?? 0) > 0
+        ? Math.round(
+            (Number(sales.totalRevenue ?? 0) / Number(sales.paidOrders)) * 100
+          ) / 100
+        : 0,
+    awaitingFulfilment: Number(sales.awaitingFulfilment ?? 0),
+    recentOrders,
     inventoryHealthScore,
     inventoryHealthLabel,
     inventoryHealthMetrics: {

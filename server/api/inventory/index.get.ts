@@ -1,4 +1,11 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import {
+  effectiveStock,
+  effectiveStockMilli,
+  effectiveStockMin,
+  effectiveStockMinMilli,
+  effectiveStockValueMinor,
+} from '~~/server/utils/stock';
 
 /**
  * GET /api/inventory
@@ -30,12 +37,12 @@ export default defineEventHandler(async (event) => {
 
   if (status === 'low') {
     conditions.push(
-      sql`${tables.products.stockQuantity} > 0 AND ${tables.products.stockQuantity} <= ${tables.products.stockMin}`
+      sql`${effectiveStockMilli} > 0 AND ${effectiveStockMilli} <= ${effectiveStockMinMilli}`
     );
   } else if (status === 'out') {
-    conditions.push(sql`${tables.products.stockQuantity} <= 0`);
+    conditions.push(sql`${effectiveStockMilli} <= 0`);
   } else if (status === 'healthy') {
-    conditions.push(sql`${tables.products.stockQuantity} > ${tables.products.stockMin}`);
+    conditions.push(sql`${effectiveStockMilli} > ${effectiveStockMinMilli}`);
   }
 
   const rows = await db
@@ -45,8 +52,9 @@ export default defineEventHandler(async (event) => {
       name: tables.products.name,
       unit: tables.products.unit,
       productType: tables.products.productType,
-      stockQuantity: tables.products.stockQuantity,
-      stockMin: tables.products.stockMin,
+      stockQuantity: effectiveStock,
+      stockMin: effectiveStockMin,
+      stockValueMinor: effectiveStockValueMinor,
       stockMax: tables.products.stockMax,
       costPrice: tables.products.costPrice,
       sellingPrice: tables.products.sellingPrice,
@@ -70,7 +78,8 @@ export default defineEventHandler(async (event) => {
     return {
       ...r,
       stockStatus,
-      stockValue: Math.round((r.costPrice ?? 0) * qty * 100) / 100,
+      stockValue:
+        Math.round(((r.stockValueMinor ?? 0) / 100000) * 100) / 100,
       marginPercent:
         r.sellingPrice && r.costPrice
           ? Math.round(((r.sellingPrice - r.costPrice) / r.costPrice) * 1000) / 10
@@ -83,8 +92,9 @@ export default defineEventHandler(async (event) => {
   const all = await db
     .select({
       id: tables.products.id,
-      stockQuantity: tables.products.stockQuantity,
-      stockMin: tables.products.stockMin,
+      stockQuantity: effectiveStock,
+      stockMin: effectiveStockMin,
+      stockValueMinor: effectiveStockValueMinor,
       costPrice: tables.products.costPrice,
     })
     .from(tables.products)
@@ -98,7 +108,7 @@ export default defineEventHandler(async (event) => {
   for (const r of all) {
     const qty = r.stockQuantity ?? 0;
     totalUnits += qty;
-    inventoryValue += (r.costPrice ?? 0) * qty;
+    inventoryValue += (r.stockValueMinor ?? 0) / 100000;
 
     if (qty <= 0) outOfStock++;
     else if (qty <= (r.stockMin ?? 0)) belowReorderPoint++;

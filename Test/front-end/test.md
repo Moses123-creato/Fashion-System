@@ -384,3 +384,138 @@ finish. Worth knowing before the next long session.
 ⚠️ One earlier "0 rows inserted" result was **my test harness** breaking the
 statement, not a broken migration. Verified the SQL standalone before changing
 anything.
+
+## Run 13 — Tax removal (2026-10-23)
+
+**Scope:** confirm the tax feature is gone at every layer without collateral
+damage. Static checks, database checks and build only — no browser pass.
+
+| # | Check | Result |
+|---|---|---|
+| 13.1 | `grep -rni tax app/ server/ scripts/ shared/` | **0 references** ✓ |
+| 13.2 | `server/api/taxes/` directory | deleted ✓ |
+| 13.3 | `app/pages/taxes/` directory | deleted ✓ |
+| 13.4 | `taxes` table in live schema | gone ✓ |
+| 13.5 | `products.tax_id`, `product_variants.tax_id` | gone (19 / 14 columns, 2 / 2 FKs) ✓ |
+| 13.6 | Products / variants create + edit APIs | no tax read or write ✓ |
+| 13.7 | Settings page | Tax Rules card gone ✓ |
+| 13.8 | Manifest | 50 invariants, 0 open questions ✓ |
+| 13.9 | `npm run build` | completed, full `dist/` emitted ✓ |
+| 13.10 | Migration tested with FKs **ON** | 12 products, 2 variants, 21 movements, 7 media preserved ✓ |
+| 13.11 | Migration tested with FKs **OFF** | same counts, 0 FK violations ✓ |
+| 13.12 | Live local DB after `0007_remove_tax` | ledger 21, valuation unchanged `₦373,000` ✓ |
+| 13.13 | Leftover `_tax_rm_bak_*` tables | 0 ✓ |
+
+⚠️ **The browser click-through was not repeated for this run.** The forms were
+verified by build + static inspection; a manual pass on `/products` create/edit
+is still worth doing before the next client demo.
+
+## Run 18 — B4 sales pages + PII (2026-10-25)
+
+**Scope:** prove the three sales-facing pages read real data and that a staff
+session never receives customer contact details.
+
+| # | Check | Result |
+|---|---|---|
+| 18.1 | Authenticated SSR `/orders` | **200**; rendered `SF-261025-53775F`, `Test Buyer`, `Guest One` ✓ |
+| 18.2 | Authenticated SSR `/customers` | **200**; rendered customers, stats, segments ✓ |
+| 18.3 | Authenticated SSR `/analytics` | **200**; rendered Sales / Orders / Inventory ✓ |
+| 18.4 | Member `/api/customers` keys | `id, name, orderCount, totalSpent, firstOrderAt, lastOrderAt, segment` — **no email/phone/address** ✓ |
+| 18.5 | Member `/api/orders/:id` | customer `{id, name}`, `deliveryAddress: null`, payment fields only ✓ |
+| 18.6 | Member `PUT /api/customers/:id` | **403** — owner-only ✓ |
+| 18.7 | Paid order stock effect | `SF-261025-53775F` qty 2: stock 10 → 8, one `out` movement ✓ |
+| 18.8 | Idempotent `externalId` retry | 201 then 200 `created:false`; stock unchanged ✓ |
+| 18.9 | Cancel paid order | one `return` movement; stock 4 → 5; aggregates reset ✓ |
+| 18.10 | Paid → fulfilled → closed | all accepted ✓ |
+| 18.11 | Address default switch | new default true cleared the previous default ✓ |
+| 18.12 | Insufficient stock (qty 999) | **409** with `unavailable[]`; no order written ✓ |
+| 18.13 | Draft → paid transition | payment row created, stock posted, aggregates updated ✓ |
+| 18.14 | `npm run test:manifest` | 70 invariants, 17 entities, 0 open questions ✓ |
+| 18.15 | `npm run test:openapi-sync` | 59 operations in sync ✓ |
+| 18.16 | `npm run build` | exit 0 ✓ |
+
+⚠️ **Browser click-through was HTTP/SSR-level, not a manual click pass.** The
+pages rendered and their data fetches returned correctly; visual interaction
+(filters, tabs, modals) is still worth a manual pass.
+
+⚠️ **Scope limit:** `/orders` and `/customers` currently provide list, filter/
+search and summary tiles. The manual order form, order detail/status actions and
+customer create/edit screens are **not built**, so they were not tested.
+
+⚠️ **`npx nuxi typecheck` is broken in this environment** — it installs
+TypeScript 7 + vue-tsc 3 and fails on a missing `./lib/tsc` export. Build is the
+gate until the toolchain is pinned.
+
+## Run 19 — Variant stock ownership + variant price display (2026-10-26)
+
+**Scope:** prove variant stock is owned at variant level, the product list
+derives pricing/valuation from variants, and the edit form keeps every variant
+field reachable.
+
+| # | Check | Result |
+|---|---|---|
+| 19.1 | Simple product opening stock 2.5 | effective balance 2.5 ✓ |
+| 19.2 | Variant product opening 3 + 5 | aggregate 8, parent 0 ✓ |
+| 19.3 | Variant in/out movements | ledger and effective balance agree ✓ |
+| 19.4 | Stock count endpoint | absolute count → delta adjustment ✓ |
+| 19.5 | Delete referenced variant | **409** ✓ |
+| 19.6 | Two-variant product row | `100.00 – 120.00 ₦` cost, `150.00 – 180.00 ₦` price, `560.00 ₦` value ✓ |
+| 19.7 | One-variant product row | `10,000.00 ₦` / `15,000.00 ₦` / `50,000.00 ₦` ✓ |
+| 19.8 | Edit modal variant fields | name, SKU, current stock, cost, selling price, low stock all visible at 1440×1100 ✓ |
+| 19.9 | Financials for variant product | visible with “defaults for new variants” note ✓ |
+| 19.10 | Inventory control for variant product | stock/low-stock hidden, per-variant note + unit visible ✓ |
+| 19.11 | Product list “Value” column | cost × stock, at variant level ✓ |
+| 19.12 | `npm run build` | exit 0 ✓ |
+
+⚠️ A temporary two-variant product was created to prove the range display and
+then deleted. No test product remains.
+
+⚠️ `/products/[id]` still reads parent price and stock; it is not covered by
+this run.
+
+⚠️ Browser console showed the existing sidebar hydration mismatch and
+`Toast system not initialized` warning. Both predate this change.
+
+## Run 20 — Manual sales entry compliance + build verification (2026-10-27)
+
+**Scope:** verify the manual sales entry implementation against the spec's
+compliance requirements, confirm the migration journal and schema state, and
+record the current build/gate results. UI click-through and the full acceptance
+list remain pending.
+
+| # | Check | Result |
+|---|---|---|
+| 20.1 | Invalid address on new-customer order | **400**; customer count `3 → 3`; orders `3`; no orphan ✓ |
+| 20.2 | `order_items` manual-sale audit columns | `list_unit_price_minor` + `price_override_reason` present ✓ |
+| 20.3 | Root/runtime migration journals | both track `0000–0010`; 11 SQL files match ✓ |
+| 20.4 | `npm run test:manifest` | PASS — 70 invariants (3 unit, 45 integration, 0 e2e, 22 db) ✓ |
+| 20.5 | `npm run test:openapi-sync` | PASS — 60 operations match the route table ✓ |
+| 20.6 | `npm run build` | exit 0 ✓ |
+
+⚠️ `npx nuxi typecheck` is still broken in this environment (TypeScript 7 +
+vue-tsc 3, missing `./lib/tsc` export). Build remains the gate.
+
+⚠️ The manual-sales UI click-through and the acceptance criteria in
+`Specs/backend/manual-sales-entry.md` §10 are **pending**. This run records
+build/API compliance only; it does not claim those UI tests passed.
+
+⚠️ Root `migrations/meta` snapshots still cover only `0000–0003`; do not run
+`npm run db:generate` until they are rebuilt. Runtime migrations in
+`server/database/migrations/` are complete (`0000–0010`).
+
+## Run 21 — Sidebar hydration fix, Customer manual entry & Order form tabs (2026-10-29)
+
+**Scope:** Fix `AppSidebar.vue` dynamic component hydration mismatch; implement standalone customer manual entry (`POST /api/customers` + `/customers` UI modal); refine `/orders/new` Fulfillment/Payment tabs and price override validation UX; verified in live headed browser test.
+
+| # | Check | Result |
+|---|---|---|
+| 21.1 | `AppSidebar.vue` dynamic component hydration mismatch | **SUPERSEDED — root cause was `railCollapsed` reading localStorage only client-side. SSR rendered expanded; client rendered collapsed → Vue mismatch → event listeners lost.** |\n| 21.1b | Root-cause fix: `sidebarReady` guard in `useSidebar.ts` | `railCollapsed` and `railOffsetClass` now return `false`/expanded until `onMounted` sets `sidebarReady = true`. SSR and first client render agree. No hydration mismatch. PASS ✓ |
+| 21.2 | `/orders/new` Fulfilment tab switching | Switched Pickup ↔ Delivery reliably; address fields mount/unmount cleanly ✓ |
+| 21.3 | `/orders/new` Payment tab switching | Switched Draft ↔ Paid reliably; payment reference field mounts/unmounts cleanly ✓ |
+| 21.4 | Price override UX & validation feedback | Clear amber badge and error highlights; required reason alert on submission failure ✓ |
+| 21.5 | `POST /api/customers` standalone endpoint | Reuses `resolveCustomer()` and `resolveAddress()` from the storefront/order pipeline with role projection ✓ |
+| 21.6 | `/customers` "Add customer" button & Modal | "Add customer" button visible; modal form captures name, phone, email, address, notes ✓ |
+| 21.7 | End-to-end customer creation in headed browser | Added test customer via modal, created row with toast notification, verified on list table ✓ |
+| 21.8 | `npm run test:openapi-sync` | PASS — 61 operations match the route table ✓ |
+| 21.9 | `npm run test:manifest` | PASS — 70 invariants intact ✓ |
+

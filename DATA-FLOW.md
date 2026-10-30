@@ -13,21 +13,29 @@ and what each table talks to.
 
 ```
 categories ──┐
-taxes ───────┼──▶ products ──┬──▶ product_variants ──┐
-suppliers ───┘              │                        │
-                            ├──▶ product_media       │
-                            │        │               │
-                            │        └──▶ media_blobs│
-                            │                        │
-                            ├──▶ supplier_prices ────┤
-                            │        │               │
-                            │        └──▶ variant_supplier_exclusions
-                            │                        
-                            └──▶ stock_movements ───┘
-                                     │
-                            product_media, product_variants,
-                            supplier_prices, history tables all
-                            CASCADE from products
+suppliers ───┼──▶ products ──┬──▶ product_variants ──┐
+             │              │                        │
+             │              ├──▶ product_media       │
+             │              │        │               │
+             │              │        └──▶ media_blobs│
+             │              │                        │
+             │              ├──▶ supplier_prices ────┤
+             │              │        │               │
+             │              │        └──▶ variant_supplier_exclusions
+             │              │
+             │              └──▶ stock_movements ───┘
+             │
+             │   customers ──┬──▶ addresses
+             │               ├──▶ orders ──┬──▶ order_items ──▶ stock_movements
+             │               │             ├──▶ payments
+             │               │             └──▶ returns ──▶ return_items
+             │               └──▶ payments (denormalized customer)
+             │
+             └── discounts ──▶ orders
+
+             product_media, product_variants, supplier_prices,
+             history tables all CASCADE from products.
+             orders CASCADE to their items, payments and returns.
 ```
 
 **Key rule:** `stock_movements` is the only stock ledger. There is no parallel
@@ -36,7 +44,6 @@ counter anywhere. Every stock number on every screen is derived from it.
 | Table | Belongs to | Cascade on product delete |
 |---|---|---|
 | `categories` | independent | — |
-| `taxes` | independent | — |
 | `suppliers` | independent | — |
 | `products` | the hub | — |
 | `product_variants` | product | ✅ |
@@ -46,6 +53,13 @@ counter anywhere. Every stock number on every screen is derived from it.
 | `variant_supplier_exclusions` | variant + supplier | ✅ |
 | `stock_movements` | product (+ optional variant/supplier) | ✅ |
 | `supplier_price_history`, `selling_price_history` | audit trail | ✅ |
+| `customers` | independent | — |
+| `addresses` | customer | ✅ (customer delete) |
+| `orders` | customer (+ optional address/discount) | — (customer set null) |
+| `order_items` | order (+ optional product/variant) | ✅ (order delete); product/variant set null |
+| `payments` | order + customer | ✅ (order delete) |
+| `returns` / `return_items` | order / return | ✅ (order delete) |
+| `discounts` | independent | — |
 | `settings` | one row per database | — |
 
 ⚠️ Deleting a product destroys its media, variants, prices and movement history.
@@ -58,54 +72,34 @@ This is deliberate — there is no orphan data — but it is **not undoable**.
 | Screen | Reads from | Status |
 |---|---|---|
 | `/` Overview | `/api/dashboard/stats`, `/api/dashboard/charts` | ✅ **LIVE** |
-| `/products` | `/api/products`, `/api/categories`, `/api/suppliers`, `/api/taxes` | ✅ **LIVE** |
+| `/products` | `/api/products`, `/api/categories`, `/api/suppliers` | ✅ **LIVE** |
+| `/raw-materials` | `/api/products`, `/api/movements` | ✅ **LIVE** |
 | `/categories` | `/api/categories` | ✅ **LIVE** |
 | `/media` | `/api/media`, `/api/media/reorder` | ✅ **LIVE** |
 | `/inventory` | `/api/inventory` | ✅ **LIVE** |
 | `/movements` | `/api/movements`, `/api/products`, `/api/suppliers` | ✅ **LIVE** |
 | `/suppliers` | `/api/suppliers` | ✅ **LIVE** |
-| `/taxes` | `/api/taxes` | ✅ **LIVE** |
 | `/users` | `/api/users` | ✅ **LIVE** |
 | `/settings` | `useSettings()` → `/api/settings` | ✅ **LIVE** |
-| `/analytics` | `/api/inventory` | ✅ **LIVE** (Inventory tab) |
-| `/orders` | **nothing** | 🚧 **SHELL** — hidden from nav |
-| `/customers` | **nothing** | 🚧 **SHELL** — hidden from nav |
+| `/analytics` | `/api/dashboard/charts`, `/api/inventory` | ✅ **LIVE** (Sales / Orders / Inventory tabs) |
+| `/orders` | `/api/orders` | ✅ **LIVE** |
+| `/customers` | `/api/customers` | ✅ **LIVE** |
 
-### What "SHELL" means
+### Sales screens are live
 
-The layout, stat cards, filters and tables are built and styled. The numbers
-behind them are hardcoded zeros and the row lists are empty arrays. They **look**
-finished but feed nothing.
-
-⚠️ A shell is worse than a missing page: staff can mistake it for a working
-screen and conclude the shop has no sales, when in fact sales were never recorded.
-
----
-
-## 3. Why the three shells exist
-
-All three are blocked on **one missing group of tables** — `BACKEND-ROADMAP.md`
-phase **B4**:
-
-| Table | Blocks |
-|---|---|
-| `customers` | `/customers`, `/analytics` order counts |
-| `addresses` | delivery |
-| `orders` | `/orders`, `/analytics` revenue, AOV, fulfilment |
-| `order_items` | revenue, top products, units sold |
-| `payments` | revenue confirmation, Paystack reconciliation |
-| `returns` | restocking |
-
-⚠️ **Nothing else is blocking them.** Once B4 lands, each shell swaps its empty
-array for a `useFetch` and the existing layout works. No redesign needed.
+Phase **B4** landed on 2026-10-25. `/orders` and `/customers` now read real
+tables, and `/analytics` exposes all three tabs. The two sales pages currently
+provide list, filter/search and summary tiles only — order detail, the manual
+order form and customer create/edit are still UI backlog. There are no hardcoded shells
+left in the nav.
 
 `/analytics` tab status:
 
-| Tab | Needs | State |
+| Tab | Reads | State |
 |---|---|---|
-| Inventory | `products` + `stock_movements` | ✅ **live** — reads `/api/inventory` |
-| Sales | `orders`, `order_items` | 🚧 hidden until B4 |
-| Orders | `orders`, `payments` | 🚧 hidden until B4 |
+| Inventory | `products` + `stock_movements` via `/api/inventory` | ✅ **live** |
+| Sales | `orders`, `order_items`, `payments` via `/api/dashboard/charts` | ✅ **live** |
+| Orders | `orders`, `payments` via `/api/dashboard/charts` | ✅ **live** |
 
 ---
 
@@ -117,29 +111,64 @@ array for a `useFetch` and the existing layout works. No redesign needed.
 /products form
   → POST /api/products
   → products row + product_variants rows
+  → opening stock on each variant posts through applyStockChange()
   → immediately visible on:
-       /products list
-       /inventory (quantity, reorder point, value)
+       /products list (price range, value at cost)
+       /raw-materials (for raw materials)
+       /inventory (effective quantity, reorder point, value)
        /dashboard stats (totalProducts, totalStockValue)
-       /analytics → Inventory tab (once wired)
+       /analytics → Inventory tab
 ```
 
 ⚠️ A new product appears on `/products` and `/inventory` immediately, but
 **contributes nothing to revenue** until an order references it.
 
+⚠️ For a variant product the parent is a container: parent stock stays `0`, and
+variants own the stock. Effective stock is
+`COALESCE(SUM(variant.stock_quantity_milli), products.stock_quantity_milli)`.
+
+### Placing an order
+
+```
+Staff order form (still backlog) or storefront checkout (Phase 3)
+  → POST /api/orders
+  → customers row (matched by email/phone, or created)
+  → orders row + order_items snapshots (name, SKU, unit price, cost)
+  → status paid/fulfilled/closed posts one negative stock_movements row per line
+  → customers.order_count / total_spent / first_order_at / last_order_at updated
+  → immediately visible on:
+       /orders list
+       /customers list
+       /analytics → Sales tab
+       /dashboard stats (totalRevenue, totalOrders, awaitingFulfilment)
+```
+
+⚠️ Draft and confirmed orders do **not** move stock. Cancelling an order that
+already posted stock writes a `return` movement so the ledger stays balanced.
+
 ### Stock movement
 
 ```
-/movements form
-  → POST /api/movements
-  → stock_movements row + UPDATE products.stock_quantity
+/movements form or /raw-materials quick action
+  → POST /api/movements (or /api/movements/stock-count)
+  → applyStockChange() / postStockCount()
+  → stock_movements row + atomic stock_quantity_milli update
+     (variant row when variantId is present, product row otherwise)
   → immediately visible on:
+       /products (variant stock and value)
+       /raw-materials (on-hand)
        /inventory (on-hand, status pills)
        /dashboard stats (valuation, gauge)
 ```
 
-⚠️ This is the only path that changes stock. Editing a product's stock number
-directly does not create a movement and will disagree with the ledger.
+⚠️ This is the only path that changes stock. Product and variant **edits** also
+pass their stock deltas through `applyStockChange()`; they never write
+`stock_quantity` behind the ledger's back.
+
+⚠️ Variant products require a `variantId` on movement create; simple products
+reject one. Deleting a referenced variant returns **409**.
+`/api/movements/stock-count` takes the absolute counted quantity and writes the
+difference as an adjustment with an optimistic balance guard.
 
 ### Uploading a photo
 
@@ -172,8 +201,8 @@ DELETE media    → soft only. Row flagged, bytes kept, Trash can restore it.
 |---|---|---|---|
 | 1 | `/settings` | **"Populate sample data"** button → `POST /api/__seed` | ✅ already dev-only (`v-if="isDev"`) |
 | 2 | `/settings` | **"Clear all data"** button → `POST /api/__clear` | ✅ already dev-only (`v-if="isDev"`) |
-| 3 | `/orders`, `/customers` | hardcoded zeros, empty rows | ✅ hidden from nav (`hiddenUntilData`) until B4 |
-| 4 | `/analytics` | Sales/Orders tabs showed zeros | ✅ those tabs hidden until B4 |
+| 3 | `/orders`, `/customers` | hardcoded zeros, empty rows | ✅ replaced with real `/api/orders` and `/api/customers` reads |
+| 4 | `/analytics` | Sales/Orders tabs showed zeros | ✅ Sales and Orders tabs now read `/api/dashboard/charts` |
 | 5 | `.env` | `NUXT_PUBLIC_DEMO` flag | ✅ removed |
 | 6 | `/auth/login` | **hardcoded demo credentials shown to visitors** | ✅ banner removed |
 | 7 | `nuxt.config.ts` | `public.demo` flag | ✅ removed |
@@ -209,6 +238,8 @@ nobody remembers to configure.
 | Need | Use |
 |---|---|
 | Product master data | `/api/products` |
+| Orders | `/api/orders` |
+| Customers + addresses | `/api/customers`, `/api/customers/:id/addresses` |
 | Category tree | `/api/categories` |
 | Stock on hand, low/out of stock | `/api/inventory` |
 | The stock ledger | `/api/movements` |

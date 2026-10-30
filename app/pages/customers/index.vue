@@ -1,31 +1,139 @@
 <script setup lang="ts">
-interface Customer {
+type Segment = 'new' | 'returning' | 'vip' | 'at_risk';
+
+interface CustomerRow {
   id: string;
   name: string;
-  email: string | null;
-  phone: string | null;
-  city: string | null;
   orderCount: number;
   totalSpent: number;
+  firstOrderAt: string | null;
   lastOrderAt: string | null;
-  segment: 'new' | 'returning' | 'vip' | 'at_risk';
+  segment: Segment;
+  email?: string | null;
+  phone?: string | null;
+  city?: string | null;
+  address?: string | null;
 }
 
+interface CustomersResponse {
+  stats: {
+    totalCustomers: number;
+    newThisMonth: number;
+    repeatCustomers: number;
+    atRisk: number;
+  };
+  customers: CustomerRow[];
+}
+
+const toast = useToast();
+const { settings } = useSettings();
+const { isAdmin, canEdit } = useAuth();
+
+const isAddModalOpen = ref(false);
+const customerFormError = ref('');
+const isSavingCustomer = ref(false);
+const customerErrors = reactive<Record<string, string>>({});
+
+const newCustomer = reactive({
+  name: '',
+  phone: '',
+  email: '',
+  line1: '',
+  city: '',
+  state: '',
+  notes: '',
+});
+
+function openAddModal() {
+  newCustomer.name = '';
+  newCustomer.phone = '';
+  newCustomer.email = '';
+  newCustomer.line1 = '';
+  newCustomer.city = '';
+  newCustomer.state = '';
+  newCustomer.notes = '';
+  customerFormError.value = '';
+  Object.keys(customerErrors).forEach((k) => delete customerErrors[k]);
+  isAddModalOpen.value = true;
+}
+
+async function handleAddCustomer() {
+  Object.keys(customerErrors).forEach((k) => delete customerErrors[k]);
+  customerFormError.value = '';
+
+  if (!newCustomer.name.trim()) {
+    customerErrors.name = 'Customer name is required';
+    return;
+  }
+
+  isSavingCustomer.value = true;
+  try {
+    await $fetch('/api/customers', {
+      method: 'POST',
+      body: {
+        name: newCustomer.name.trim(),
+        phone: newCustomer.phone.trim() || undefined,
+        email: newCustomer.email.trim() || undefined,
+        notes: newCustomer.notes.trim() || undefined,
+        address: (newCustomer.line1.trim() || newCustomer.city.trim() || newCustomer.state.trim())
+          ? {
+              line1: newCustomer.line1.trim(),
+              city: newCustomer.city.trim(),
+              state: newCustomer.state.trim(),
+            }
+          : undefined,
+      },
+    });
+
+    toast.success('Customer added', `${newCustomer.name} was added successfully.`);
+    isAddModalOpen.value = false;
+    await refresh();
+  } catch (err: any) {
+    const msg = err?.data?.message || err?.message || 'Failed to add customer';
+    customerFormError.value = msg;
+    toast.error('Error', msg);
+  } finally {
+    isSavingCustomer.value = false;
+  }
+}
+
+const currency = computed(() => settings.value?.currency || 'NGN');
 
 const search = ref('');
-const segment = ref<'all' | Customer['segment']>('all');
+const segment = ref<'all' | Segment>('all');
 
-// ⚠️ The `customers` table does not exist yet (BACKEND-ROADMAP.md B4). Customers
-// are created automatically from checkout, so there is genuinely nothing to list
-// until orders exist. Honest empty state rather than invented rows.
-const rows = computed<Customer[]>(() => []);
+const { data, pending, refresh } = await useFetch<CustomersResponse>(
+  '/api/customers',
+  {
+    query: { search, segment },
+    watch: [search, segment],
+  }
+);
 
+const stats = computed(
+  () =>
+    data.value?.stats ?? {
+      totalCustomers: 0,
+      newThisMonth: 0,
+      repeatCustomers: 0,
+      atRisk: 0,
+    }
+);
+
+const rows = computed<CustomerRow[]>(() => data.value?.customers ?? []);
 
 const SEGMENT_META = {
   vip: 'bg-violet-muted text-violet border-violet/25',
   returning: 'bg-success-muted text-success border-success/25',
   new: 'bg-primary-950 text-primary-400 border-primary-300/25',
   at_risk: 'bg-warning-muted text-warning border-warning/25',
+} as const;
+
+const SEGMENT_LABEL = {
+  vip: 'VIP',
+  returning: 'Returning',
+  new: 'New',
+  at_risk: 'At risk',
 } as const;
 
 const SEGMENTS = [
@@ -44,6 +152,15 @@ function initials(name: string) {
     .map((w) => w.charAt(0).toUpperCase())
     .join('');
 }
+
+function formatDate(value: string | null) {
+  if (!value) return '—';
+  return new Date(value).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
 </script>
 
 <template>
@@ -57,10 +174,25 @@ function initials(name: string) {
         </p>
       </div>
 
-      <UiButton variant="secondary" disabled title="Available once customers are connected">
-        <Icon name="lucide:download" class="mr-1.5 h-4 w-4" />
-        Export
-      </UiButton>
+      <div class="flex items-center gap-3">
+        <UiButton
+          variant="secondary"
+          :disabled="pending"
+          title="Reload customers"
+          @click="refresh()"
+        >
+          <Icon name="lucide:refresh-cw" class="mr-1.5 h-4 w-4" />
+          Refresh
+        </UiButton>
+        <UiButton
+          v-if="canEdit"
+          variant="primary"
+          @click="openAddModal"
+        >
+          <Icon name="lucide:user-plus" class="mr-1.5 h-4 w-4" />
+          Add customer
+        </UiButton>
+      </div>
     </div>
 
     <!-- Stats -->
@@ -74,7 +206,9 @@ function initials(name: string) {
             <Icon name="lucide:users" class="h-4 w-4" />
           </span>
         </div>
-        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">0</p>
+        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">
+          {{ stats.totalCustomers.toLocaleString() }}
+        </p>
         <p class="mt-1 text-xs text-gray-500">all time</p>
       </div>
 
@@ -87,7 +221,9 @@ function initials(name: string) {
             <Icon name="lucide:user-plus" class="h-4 w-4" />
           </span>
         </div>
-        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">0</p>
+        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">
+          {{ stats.newThisMonth.toLocaleString() }}
+        </p>
         <p class="mt-1 text-xs text-gray-500">first-time buyers</p>
       </div>
 
@@ -100,7 +236,9 @@ function initials(name: string) {
             <Icon name="lucide:award" class="h-4 w-4" />
           </span>
         </div>
-        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">0</p>
+        <p class="mt-3 text-3xl font-semibold tabular-nums text-gray-900">
+          {{ stats.repeatCustomers.toLocaleString() }}
+        </p>
         <p class="mt-1 text-xs text-gray-500">ordered more than once</p>
       </div>
 
@@ -113,7 +251,9 @@ function initials(name: string) {
             <Icon name="lucide:triangle-alert" class="h-4 w-4" />
           </span>
         </div>
-        <p class="mt-3 text-3xl font-semibold tabular-nums text-warning">0</p>
+        <p class="mt-3 text-3xl font-semibold tabular-nums text-warning">
+          {{ stats.atRisk.toLocaleString() }}
+        </p>
         <p class="mt-1 text-xs text-gray-500">no order in 90 days</p>
       </div>
     </div>
@@ -135,17 +275,17 @@ function initials(name: string) {
         <UiInput
           v-model="search"
           type="search"
-          placeholder="Search name, email or phone…"
+          :placeholder="
+            isAdmin ? 'Search name, email or phone…' : 'Search by customer name…'
+          "
           aria-label="Search customers"
-          disabled
         />
       </div>
 
       <select
         v-model="segment"
         aria-label="Filter by segment"
-        disabled
-        class="rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm text-gray-500 hover:bg-gray-100 focus:border-primary-600 focus:outline-none"
+        class="rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 focus:border-primary-600 focus:outline-none"
       >
         <option v-for="s in SEGMENTS" :key="s.value" :value="s.value">
           {{ s.label }}
@@ -157,24 +297,167 @@ function initials(name: string) {
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-surface">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 py-4">
         <h2 class="text-base font-semibold text-gray-900">All customers</h2>
-        <p class="text-xs text-gray-500">0 customers</p>
+        <p class="text-xs text-gray-500">
+          {{ pending ? 'Loading…' : `${rows.length} customers` }}
+        </p>
       </div>
 
-      <div v-if="rows.length === 0" class="px-5 py-16 text-center">
+      <div v-if="pending && !rows.length" class="px-5 py-16 text-center">
+        <Icon name="lucide:loader-circle" class="mx-auto h-5 w-5 animate-spin text-gray-400" />
+        <p class="mt-3 text-sm text-gray-500">Loading customers…</p>
+      </div>
+
+      <div v-else-if="rows.length === 0" class="px-5 py-16 text-center">
         <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gray-100">
           <Icon name="lucide:users" class="h-5 w-5 text-gray-500" />
         </span>
         <p class="mt-4 text-sm font-medium text-gray-900">No customers yet</p>
         <p class="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-gray-500">
-          Your customer list fills itself the moment someone checks out on your
-          storefront.
-        </p>
-        <p
-          class="mx-auto mt-4 max-w-sm rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-[11px] text-gray-500"
-        >
-          This screen is ready. It starts filling once order storage is connected.
+          Your customer list fills itself the moment someone checks out or you
+          record a manual sale.
         </p>
       </div>
+
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="border-b border-gray-200 bg-gray-50/80">
+            <tr class="text-[11px] uppercase tracking-wider text-gray-500">
+              <th class="px-5 py-3 font-medium">Customer</th>
+              <th v-if="isAdmin" class="px-5 py-3 font-medium">Contact</th>
+              <th class="px-5 py-3 font-medium">Orders</th>
+              <th class="px-5 py-3 font-medium">Total spent</th>
+              <th class="px-5 py-3 font-medium">Last order</th>
+              <th class="px-5 py-3 font-medium">Segment</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            <tr v-for="customer in rows" :key="customer.id" class="hover:bg-gray-50">
+              <td class="px-5 py-3.5">
+                <div class="flex items-center gap-3">
+                  <span
+                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-950 text-xs font-semibold text-primary-400"
+                  >
+                    {{ initials(customer.name) }}
+                  </span>
+                  <div>
+                    <p class="font-medium text-gray-900">{{ customer.name }}</p>
+                    <p v-if="customer.city" class="text-xs text-gray-500">
+                      {{ customer.city }}
+                    </p>
+                  </div>
+                </div>
+              </td>
+              <td v-if="isAdmin" class="px-5 py-3.5 text-gray-600">
+                <p>{{ customer.email || '—' }}</p>
+                <p class="text-xs text-gray-500">{{ customer.phone || '—' }}</p>
+              </td>
+              <td class="px-5 py-3.5 tabular-nums text-gray-600">
+                {{ customer.orderCount }}
+              </td>
+              <td class="whitespace-nowrap px-5 py-3.5 tabular-nums text-gray-900">
+                {{ formatMoney(customer.totalSpent, { currency: currency }) }}
+              </td>
+              <td class="whitespace-nowrap px-5 py-3.5 text-gray-500">
+                {{ formatDate(customer.lastOrderAt) }}
+              </td>
+              <td class="px-5 py-3.5">
+                <span
+                  class="inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-medium"
+                  :class="SEGMENT_META[customer.segment]"
+                >
+                  {{ SEGMENT_LABEL[customer.segment] }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
+
+    <!-- Add Customer Modal -->
+    <UiModal
+      v-model:open="isAddModalOpen"
+      title="Add new customer"
+      description="Create a customer record for walk-in or direct sales."
+      size="lg"
+    >
+      <form class="space-y-4" @submit.prevent="handleAddCustomer">
+        <div
+          v-if="customerFormError"
+          class="flex items-start gap-2.5 rounded-lg border border-destructive/25 bg-destructive-muted p-3 text-xs text-destructive"
+        >
+          <Icon name="lucide:triangle-alert" class="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{{ customerFormError }}</span>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UiInput
+            v-model="newCustomer.name"
+            label="Name *"
+            placeholder="e.g. Amaka Obi"
+            :error="customerErrors.name"
+            :disabled="isSavingCustomer"
+          />
+          <UiInput
+            v-model="newCustomer.phone"
+            label="Phone"
+            placeholder="0803 123 4567"
+            :disabled="isSavingCustomer"
+          />
+          <UiInput
+            v-model="newCustomer.email"
+            type="email"
+            label="Email"
+            placeholder="amaka@example.com"
+            :disabled="isSavingCustomer"
+          />
+          <UiInput
+            v-model="newCustomer.city"
+            label="City"
+            placeholder="Ikeja"
+            :disabled="isSavingCustomer"
+          />
+        </div>
+
+        <UiInput
+          v-model="newCustomer.line1"
+          label="Street address"
+          placeholder="12 Allen Avenue"
+          :disabled="isSavingCustomer"
+        />
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UiInput
+            v-model="newCustomer.state"
+            label="State"
+            placeholder="Lagos"
+            :disabled="isSavingCustomer"
+          />
+          <UiInput
+            v-model="newCustomer.notes"
+            label="Notes"
+            placeholder="Prefers weekend delivery"
+            :disabled="isSavingCustomer"
+          />
+        </div>
+      </form>
+
+      <template #footer>
+        <UiButton
+          variant="secondary"
+          :disabled="isSavingCustomer"
+          @click="isAddModalOpen = false"
+        >
+          Cancel
+        </UiButton>
+        <UiButton
+          variant="primary"
+          :loading="isSavingCustomer"
+          @click="handleAddCustomer"
+        >
+          Save customer
+        </UiButton>
+      </template>
+    </UiModal>
   </div>
 </template>

@@ -4,7 +4,6 @@ import type {
   Product,
   Category,
   Supplier,
-  Tax,
   ProductVariant,
   SupplierPrice,
   SupplierPriceHistory,
@@ -34,7 +33,6 @@ const {
 } = await useFetch<
   Product & {
     category?: Category;
-    tax?: Tax;
     supplier?: Supplier;
     variants?: ProductVariant[];
     productSuppliers?: ExtendedSupplierPrice[];
@@ -299,14 +297,6 @@ function isBestPrice(sp: ExtendedSupplierPrice) {
               >
               <p class="mt-1 text-sm text-gray-900">
                 {{ product?.stockQuantity }} {{ product?.unit }}
-              </p>
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-500">Tax</label>
-              <p class="mt-1 text-sm text-gray-900">
-                {{ product?.tax?.name || '—' }} ({{
-                  (product?.tax?.rate || 0) * 100
-                }}%)
               </p>
             </div>
           </div>

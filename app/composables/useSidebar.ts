@@ -29,6 +29,8 @@ const DESKTOP_QUERY = '(min-width: 1024px)';
 
 const isCollapsed = ref(false);
 const hydrated = ref(false);
+/** True only after onMounted has read localStorage. SSR always false. */
+const sidebarReady = ref(false);
 
 /** Drawer visibility on mobile/tablet. */
 const isMobileOpen = ref(false);
@@ -44,6 +46,7 @@ export function useSidebar() {
       /* ignore unavailable storage */
     }
     hydrated.value = true;
+    sidebarReady.value = true;
   }
 
   function setCollapsed(value: boolean) {
@@ -91,14 +94,14 @@ export function useSidebar() {
    * always fully expanded, so every label-visibility check reads this instead of
    * the raw persisted preference.
    */
-  const railCollapsed = computed(() => isDesktop.value && isCollapsed.value);
+  const railCollapsed = computed(() => sidebarReady.value && isDesktop.value && isCollapsed.value);
 
   /**
    * Content column offset. No margin below `lg` (full width); the rail offset
    * only applies from `lg` up, which leaves the desktop appearance untouched.
    */
   const railOffsetClass = computed(() =>
-    isCollapsed.value ? 'ml-0 lg:ml-16' : 'ml-0 lg:ml-[264px]'
+    sidebarReady.value && isCollapsed.value ? 'ml-0 lg:ml-16' : 'ml-0 lg:ml-[264px]'
   );
 
   return {
@@ -107,6 +110,7 @@ export function useSidebar() {
     isMobileOpen,
     isDesktop,
     railOffsetClass,
+    sidebarReady,
     hydrate,
     toggle,
     setCollapsed,

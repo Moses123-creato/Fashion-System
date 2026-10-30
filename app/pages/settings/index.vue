@@ -175,32 +175,6 @@ const ui = {
 
         <div class="grid gap-4 sm:grid-cols-3">
           <NuxtLink
-            to="/taxes"
-            class="group relative flex flex-col justify-between overflow-hidden rounded-lg border border-gray-200 bg-surface p-4 hover:border-gray-300 hover:shadow-md transition-all"
-          >
-            <div class="flex items-center justify-between mb-3">
-              <div
-                class="flex h-8 w-8 items-center justify-center rounded-md bg-gray-50 border border-gray-100 group-hover:bg-surface group-hover:border-gray-200 transition-colors"
-              >
-                <Icon
-                  name="lucide:percent"
-                  class="h-4 w-4 text-gray-500 group-hover:text-gray-900"
-                />
-              </div>
-              <Icon
-                name="lucide:arrow-right"
-                class="h-4 w-4 text-gray-300 group-hover:text-gray-600 -rotate-45 group-hover:rotate-0 transition-transform duration-300"
-              />
-            </div>
-            <div>
-              <h3 class="font-semibold text-gray-900">Tax Rules</h3>
-              <p class="text-xs text-gray-500 mt-1">
-                Manage VAT & regional taxes.
-              </p>
-            </div>
-          </NuxtLink>
-
-          <NuxtLink
             to="/categories"
             class="group relative flex flex-col justify-between overflow-hidden rounded-lg border border-gray-200 bg-surface p-4 hover:border-gray-300 hover:shadow-md transition-all"
           >
