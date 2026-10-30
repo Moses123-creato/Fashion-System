@@ -1,11 +1,13 @@
 # Stockflow — Backend Roadmap
 
-**Created:** 2026-10-12 · **Last updated:** 2026-10-25
-**Branch:** `new-client-design` @ `cee35f6` (pushed)
+**Created:** 2026-10-12 · **Last updated:** 2026-10-30
+**Branch:** `new-client-design` @ `03a53bf` (pushed)
 **Database:** Cloudflare D1 (SQLite) via NuxtHub — local dev only so far
 **Deploy target:** Cloudflare Pages via `npm run deploy:cf`
-**Status:** Frontend feature-complete. Backend inventory **and sales** halves are
-built; the remaining work is deploys, payments, R2 and the test suite.
+**Status:** Admin backend is complete — inventory **and** sales halves both built
+and verified. **The website-facing half is the gap:** 1 of 7 storefront endpoints
+exists (see §1.6). Remaining work: **B8–B11** (storefront API, order intake,
+website auth, webhooks), then deploy, R2, shipping, and the test suite.
 
 > This document is the single source of truth for backend work. It records what
 > **exists**, what is **missing**, and the exact order to build the rest.
@@ -143,7 +145,7 @@ its `meta/_journal.json` will never run.** This has caused an outage before — 
 | Remote deploy | ❌ **Never executed.** |
 | Production build | ✅ **Passes** — 0 errors, `dist/` 3.4 MB, and the built artifact was started and probed. |
 | Git remote | `https://github.com/Moses123-creato/Fashion-System.git` |
-| Branch | `new-client-design` @ `cee35f6` (pushed) |
+| Branch | `new-client-design` @ `03a53bf` (pushed) |
 | Frozen branch | `stockflow-v1` @ `eb18472` (recovery point) |
 
 ⚠️ **Why `wrangler.toml` MUST be committed.** Without
@@ -164,8 +166,10 @@ clone. It is now tracked, with real IDs kept in the ignored `wrangler.local.toml
 | `NUXT_ADMIN_SECRET_KEY` | ⚠️ not in `.env.example` | ❌ | `__clear.post.ts`, `__seed.post.ts` only |
 | `R2_ACCESS_KEY_ID` | ❌ | ❌ | **Phase B3** — R2 upload |
 | `R2_SECRET_ACCESS_KEY` | ❌ | ❌ | **Phase B3** — R2 upload |
-| `NUXT_PAYSTACK_SECRET_KEY` | ❌ | ❌ | **Phase B5** — payments |
+| `NUXT_PAYSTACK_SECRET_KEY` | ❌ | ❌ | **Phase B5 / B11** — payments + webhook signature |
 | `NUXT_PAYSTACK_PUBLIC_KEY` | ❌ | ❌ | **Phase B5** — checkout |
+| `NUXT_PUBLIC_STOREFRONT_ORIGINS` | ❌ | ❌ | **Phase B8** — CORS allowlist for the website |
+| `NUXT_STOREFRONT_KEY_HASH` | ❌ | ❌ | **Phase B10** — hashed website API key (never the raw key) |
 
 ⚠️ `NUXT_PUBLIC_DEMO` was **removed** 2026-07-17. It made the login page print
 `demo@demo.com / 12345678` to every visitor — a live credential leak on a
@@ -207,6 +211,40 @@ for the current scope.
 
 ⚠️ **Money is still `REAL` in one place that has not been rebuilt** — none. All
 money columns are now integer. Verified by `typeof()` across every table.
+
+## 1.6 Storefront contract — built vs missing
+
+The website (Next.js) is a **separate application**. It never touches D1. It talks
+to Stockflow over HTTP only. Of the seven endpoints the contract requires
+(`Specs/backend/web-to-inventory-sync.md` §2.2), **one exists**.
+
+| # | Endpoint | Purpose | State |
+|---|---|---|---|
+| 1 | `GET /api/public/products` | Catalogue feed | ✅ **LIVE** — active finished goods only, public media only, cost/margin stripped |
+| 2 | `GET /api/public/products/:id` | Single product detail | ❌ missing |
+| 3 | `GET /api/public/inventory` | Live stock levels | ❌ missing |
+| 4 | `POST /api/public/orders` | Website checkout | ❌ missing (manual staff order create exists) |
+| 5 | `POST /api/webhooks/paystack` | Payment confirmed | ❌ missing |
+| 6 | `POST /api/webhooks/flutterwave` | Payment confirmed | ⬜ deferred by decision |
+| 7 | `GET /api/public/orders/:ref` | Thank-you page status | ❌ missing |
+
+Supporting pieces the storefront needs that also do not exist:
+
+| Piece | State | Notes |
+|---|---|---|
+| CORS for the storefront origin | ❌ none | `grep -r cors server/` returns nothing. A cross-origin `fetch` from the site fails today. |
+| API-key auth for the website | ❌ none | Contract says `X-Stockflow-Key`; no `api_keys` table, no middleware. |
+| Per-key rate limiting | ❌ none | The write path must not be floodable. |
+| Variants in the public feed | ❌ missing | `GET /api/public/products` returns no size/colour and no stock. |
+| `unmatched` order status | ❌ **not in the enum** | Contract requires unknown SKUs to save as `unmatched` without touching stock. Needs a migration. |
+| Webhook idempotency store | ❌ missing | No `webhook_events` table. Provider retries would double-credit. |
+| Shipping / delivery pricing | ❌ missing | No zones, rates or free-delivery threshold. |
+| Discount code validation | ❌ table exists, no API | `discounts` is created but unreachable. |
+| Returns / refunds | ❌ tables exist, no API | `returns` / `return_items` are unreachable. |
+
+⚠️ **The storefront blocks on backend work, not on frontend work.** The admin app
+is feature-complete enough to run the shop operationally; the website cannot take
+an order until **B8–B11** land.
 
 ---
 
@@ -264,18 +302,36 @@ Each phase ends with something verifiable. Do them in order.
 
 ## Where the backend actually stands
 
-| Phase | What it delivers | Status | Time left |
-|---|---|---|---|
-| **B0** | Production build gate | ✅ **DONE** 2026-07-17 | — |
-| **B1** | Multi-tenancy — one DB per client | ⬜ not started | ~4 hrs |
-| **B2** | Exact money + quantity, ledger truth | ✅ **DONE** 2026-07-17 | — |
-| **B3** | R2 storage (bytes out of the database) | ⬜ not started | ~2 hrs |
-| **B4** | **Sales tables** — orders, customers, payments | ✅ **DONE (backend)** 2026-10-25 | UI form/detail backlog |
-| **B5** | Paystack payments | ⬜ not started | ~3 hrs |
-| **B6** | Purchases | ⬜ not started | ~3 hrs |
-| **B7** | Deploy to Cloudflare | ⬜ not started | ~2 hrs |
-| | **Also outstanding** | | |
-| | **The test suite** — 70 invariants described, **0 written** | ⬜ not started | ~6–8 hrs |
+### Core platform
+
+| Phase | What it delivers | Storefront? | Status | Time left |
+|---|---|---|---|---|
+| **B0** | Production build gate | precondition | ✅ **DONE** 2026-07-17 | — |
+| **B1** | Multi-tenancy — one DB per client | precondition | ⬜ not started | ~4 hrs |
+| **B2** | Exact money + quantity, ledger truth | — | ✅ **DONE** 2026-07-17 | — |
+| **B3** | R2 storage (bytes out of the database) | yes — images | ⬜ not started | ~2 hrs |
+| **B4** | **Sales tables** — orders, customers, payments | foundation | ✅ **DONE (backend)** 2026-10-25 | UI form/detail backlog |
+| **B5** | Paystack payments (admin-side) | yes | ⬜ not started | ~3 hrs |
+| **B6** | Purchases | no | ⬜ not started | ~3 hrs |
+| **B7** | Deploy to Cloudflare | **precondition** | ⬜ not started | ~2 hrs |
+
+### Storefront integration — the actual gap
+
+| Phase | What it delivers | Storefront? | Status | Time left |
+|---|---|---|---|---|
+| **B8** | Public product API — detail, variants, stock, CORS | 🔴 **blocking** | 🟡 1 of 3 endpoints live | ~3 hrs |
+| **B9** | Storefront order intake — `POST /api/public/orders` | 🔴 **blocking** | ⬜ not started | ~4 hrs |
+| **B10** | Website API keys + rate limiting | 🔴 **blocking** | ⬜ not started | ~2 hrs |
+| **B11** | Payment webhooks + reconciliation | 🔴 **blocking** | ⬜ not started | ~3 hrs |
+| **B12** | Shipping zones, delivery fees, fulfilment | 🟠 needed for checkout | ⬜ not started | ~2 hrs |
+| **B13** | Returns + refunds API | 🟢 P1 | ⬜ tables only, no API | ~2 hrs |
+| **B14** | Discount / coupon API | 🟠 needed for promotions | ⬜ table only, no API | ~2 hrs |
+| **B15** | Public order status (thank-you page) | 🟠 needed | ⬜ not started | ~1 hr |
+| **B16** | Caching, security headers, observability | 🟠 before launch | ⬜ not started | ~3 hrs |
+| | **The test suite** — 70 invariants described, **0 written** | — | ⬜ not started | ~6–8 hrs |
+
+**Totals:** ~12 hrs to a storefront that can take a real order (B8–B11), ~20 hrs to
+launch-ready (add B12, B15, B16 and the deploy), ~31 hrs including P1 and tests.
 
 ⚠️ **The inventory half of the backend is done.** Products, stock, the ledger,
 suppliers, media, the dashboard aggregates, and the exactness of the numbers are
@@ -284,9 +340,31 @@ all built and verified.
 ⚠️ **The sales half is built.** Orders, customers, addresses and payments are
 live; `/orders` and `/customers` read real data and `/analytics` has all tabs.
 
-⚠️ **Recommended order from here:** **B7** (deploy) → **B3** (R2) → **B5**
-(payments) → **B1** (multi-tenancy) → the test suite. Deploy early so each step
-is proven in the real environment.
+⚠️ **The public half is barely started.** One read-only product feed exists.
+There is no way for the website to check stock, submit an order, or receive a
+payment confirmation, and no CORS to let a browser on another origin call it.
+
+### Recommended order from here
+
+```
+B8 → B9 → B10 → B11        ← this makes the website able to sell
+        ↓
+B7 (deploy) → B12 → B15 → B16 → B3
+        ↓
+B14 → B13 → B5 → B1 → the test suite
+```
+
+Reasoning:
+
+1. **B8–B11 are the actual product.** Until they exist the storefront cannot be
+   built at all. Everything else is optimisation.
+2. **B10 before B9 goes live.** An unauthenticated, unthrottled order endpoint is a
+   ledger-corruption risk, not a missing nicety.
+3. **B7 (deploy) early** so each later step is proven against remote D1 + R2, not
+   against a local `.data/hub` folder that behaves differently.
+4. **B1 (multi-tenancy) last** among the build items — it is a provisioning
+   concern, and a single shop can launch without it. The DB-per-client *schema*
+   decision is already baked in, so nothing has to be rewritten later.
 
 ---
 
@@ -558,6 +636,179 @@ are the only ones that reach Cloudflare.
 
 ---
 
+## B8 — Public product API 🔴 **BLOCKING THE STOREFRONT**
+
+**Goal:** the website can render a catalogue and a product page from live data.
+
+Only `GET /api/public/products` exists. It returns finished goods, public media,
+no cost, no margin — correct — but it also returns **no variants and no stock**, so
+the site cannot show "Size L — 2 left".
+
+- [ ] `GET /api/public/products/:id` — single product, 404 for inactive / raw material
+- [ ] Add **variants** to both endpoints: `variantId`, `variantSku`, `name` (e.g. `Large / Black`), `stockQuantity`
+- [ ] Add **stock** to both: `stockQuantity`, `inStock` (derived), `lowStock` (derived from `stock_min`)
+- [ ] Product-level stock = **sum of variant stock**; never read a parent balance that a variant owns
+- [ ] Add `updatedAt` so the site can cache-bust
+- [ ] **CORS**: allow the storefront origin from `NUXT_PUBLIC_STOREFRONT_ORIGINS`, `GET` only, no credentials
+- [ ] Cache headers: `Cache-Control: public, max-age=60, stale-while-revalidate=300` + `ETag`
+- [ ] Contract test asserting **no** `costPrice`, `margin`, `supplier` or `reorderPoint` key can ever appear
+
+⚠️ **This map is a security boundary.** The feed is unauthenticated. Every new field
+is a potential leak of cost price or internal stock intelligence. Add fields
+deliberately, never by spreading the DB row.
+
+**Done when:** the website renders a product page with real sizes, real prices and
+real stock, from a different origin, with no admin session.
+
+---
+
+## B9 — Storefront order intake 🔴 **BLOCKING THE STOREFRONT**
+
+**Goal:** a customer pays on the website and the order lands in Stockflow, reducing
+stock exactly once.
+
+`POST /api/orders` exists for staff (staff session, `channel: 'manual'`). The
+website has no path in.
+
+- [ ] `POST /api/public/orders` — accepts the payload in §2.3 of the sync spec
+- [ ] **Migration:** add `'unmatched'` to the `orders.status` enum
+      ⚠️ The enum is validated at write time; without this, an unknown-SKU order
+      cannot be saved and the whole checkout 500s instead of degrading safely.
+- [ ] **SKU resolution**: `sku` + optional variant → `productId` / `variantId`.
+      Unknown SKU → `status = 'unmatched'`, **no stock movement**, staff resolve by hand.
+      A website typo must never decrement the wrong product.
+- [ ] **Idempotency**: `externalId` (the website's order id) is the key. A repeat
+      returns the same order, does **not** deduct twice. (Proven for manual orders; re-prove here.)
+- [ ] **Atomic stock**: every line decrements in one conditional UPDATE per line;
+      if any line fails, the whole order is rejected `409 insufficient_stock` and
+      **nothing** is written. No partial orders, no negative stock.
+- [ ] Snapshot `name`, `sku`, `unitPrice` **per line** — never read live price later
+- [ ] `channel = 'website'`, `paymentStatus = 'pending'`, write a `payments` row
+- [ ] Match or create the `customers` row from name/email/phone (dedupe by email, then phone)
+- [ ] Store `deliveryAddressJson` **and** an `addresses` row
+- [ ] Response: `{ orderNumber, status, total }` — **no customer PII**
+- [ ] Reject: inactive product, raw material, empty cart, quantity ≤ 0, currency mismatch
+
+**Done when:** a real checkout from the website appears in `/orders`, stock drops by
+the right amount, and replaying the same request changes nothing.
+
+---
+
+## B10 — Website authentication + rate limiting 🔴 **BLOCKING THE STOREFRONT**
+
+**Goal:** only the shop's website can post orders, and a runaway script cannot
+flood the ledger.
+
+- [ ] `api_keys` table: `id`, `label`, `keyHash` (SHA-256, never the raw key),
+      `scopes`, `isActive`, `createdAt`, `lastUsedAt`, `rotatedFrom`
+- [ ] Middleware for `/api/public/*` writes: `X-Stockflow-Key` → hash → lookup → 401
+- [ ] **Two active keys at a time** so rotation needs no downtime
+- [ ] `lastUsedAt` written per request (throttled to once a minute)
+- [ ] Rate limit in **KV**: per-key sliding window (e.g. 60 orders/min, 600 reads/min) → `429` + `Retry-After`
+- [ ] Key generation script `scripts/create-api-key.ts` — prints the raw key **once**
+- [ ] `NUXT_STOREFRONT_KEY_HASH_*` documented in `.env.example`
+
+⚠️ The key lives in the **Next.js server env only**. Never `NEXT_PUBLIC_*`. The
+browser talks to Next.js; only Next.js talks to Stockflow.
+
+**Done when:** a request with no key gets 401, a bad key gets 401, a valid key
+works, and the 61st order in a minute gets 429.
+
+---
+
+## B11 — Payment webhooks + reconciliation 🔴 **BLOCKING THE STOREFRONT**
+
+- [ ] `POST /api/webhooks/paystack` — **no session auth**, signature only
+- [ ] Verify `x-paystack-signature` = HMAC-SHA512 of the **raw** body with the secret key.
+      Read the raw body — a parsed-and-restringified body fails the check.
+- [ ] **`webhook_events` table**: `provider`, `eventId` (unique), `payloadHash`, `receivedAt`, `processedAt`
+      ⚠️ Provider retries. Without this table a retry double-credits stock. This is the single
+      most dangerous bug in the storefront path.
+- [ ] Match `reference` → `payments` row; **verify the amount** against `orders.total`
+      → mismatch sets `amountMismatch = true` and does **not** mark paid
+- [ ] On success: `paymentStatus = 'paid'`, `status = 'paid'`, write the `Sale` stock movement **once**
+- [ ] `refund.processed` → `refunded` + restock per policy (B13)
+- [ ] Always return `200` to recognised events (a non-200 makes Paystack retry forever)
+- [ ] A `payment_review` queue for mismatches, visible in the admin app
+- [ ] Provider-agnostic adapter so Flutterwave is one new file, not a rewrite
+
+**Done when:** a sandbox payment flips the order to paid and drops stock exactly
+once, proven by sending the same webhook three times.
+
+---
+
+## B12 — Shipping, delivery fees and fulfilment
+
+- [ ] `shipping_zones` + `shipping_rates` tables, or a flat `settings.deliveryFee` if the client wants simple
+- [ ] `GET /api/public/shipping?state=` → fee for that destination (cached)
+- [ ] Free-delivery threshold in `settings`
+- [ ] Validate destination against a known state/city list — reject junk addresses before payment
+- [ ] Recompute `total = subtotal − discount + delivery` **server-side**; never trust a client total
+- [ ] `POST /api/orders/:id/fulfil` — sets `fulfilled_at`, optional tracking reference
+- [ ] Optional: `GET /api/public/orders/:ref/tracking`
+
+⚠️ Delivery is money. It must be computed on the server and snapshotted on the
+order, exactly like line prices.
+
+---
+
+## B13 — Returns and refunds API 🟢 P1
+
+Tables exist (`returns`, `return_items`) but nothing reaches them.
+
+- [ ] `POST /api/returns` — order, items, reason, quantities, `restock` flag
+- [ ] Restock writes an `in` movement with `Purpose: Return`; **only** when `restock = true`
+      (a damaged item must not re-enter sellable stock)
+- [ ] `POST /api/returns/:id/approve` → optional Paystack refund
+- [ ] Order status → `refunded` / `closed`; totals adjusted
+- [ ] Staff screen to record a return from the order detail page
+- [ ] Invariant: `stock after return − stock before return = restocked quantity`
+
+---
+
+## B14 — Discounts and coupons API 🟠
+
+`discounts` exists and is already referenced by `orders.discountId`. Nothing can
+create or validate one.
+
+- [ ] CRUD: `GET/POST/PUT/DELETE /api/discounts` (admin only)
+- [ ] `POST /api/public/discounts/validate` → `{ valid, discountAmount, reason }`
+- [ ] Types: percent (basis points) and fixed (kobo) — already in the schema
+- [ ] Rules: minimum spend, expiry, global usage limit, **per-customer** limit
+- [ ] Increment `usageCount` **inside** the order write, atomically with it —
+      a coupon redeemed twice at the same moment must not both succeed
+- [ ] Never let `discount > subtotal`; clamp and report
+
+---
+
+## B15 — Public order status 🟠
+
+- [ ] `GET /api/public/orders/:ref` → `{ orderNumber, status, total, items: [{name, qty}] }`
+- [ ] **No PII**: no email, phone, address, or customer id on the public shape
+- [ ] Require either the API key **or** a signed short-lived token issued at checkout,
+      so order numbers cannot be enumerated
+- [ ] Rate-limited; 404 for unknown refs, never a 403/500 that confirms existence
+
+**Done when:** the thank-you page can poll and show "paid → shipped" without ever
+seeing who the customer is.
+
+---
+
+## B16 — Caching, security headers, observability 🟠
+
+- [ ] **KV cache** for the product feed, invalidated on product / media / settings writes
+- [ ] CORS allowlist from env; no wildcard `*` on the write endpoints
+- [ ] Security headers: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, CSP for the admin app
+- [ ] `GET /api/health` → DB reachable, migrations applied, version
+- [ ] Structured request logging for `/api/public/*` and webhooks (status, latency, key label — never the key)
+- [ ] `audit_log` table for price overrides, stock adjustments, refunds and role changes
+- [ ] D1 nightly export to R2 (backup), plus a documented restore drill
+- [ ] Alerting: failed webhooks, `amountMismatch`, 5xx rate
+
+⚠️ A shop that cannot restore a backup does not have a backend; it has a demo.
+
+---
+
 # PART 4 — What YOU need to get from Cloudflare
 
 Nothing here is guesswork. This is the complete list.
@@ -570,8 +821,10 @@ Nothing here is guesswork. This is the complete list.
 | 4 | R2 bucket name | `npx wrangler r2 bucket create stockflow-files` | B3 |
 | 5 | **R2 access keys** | Dashboard → R2 → Manage → API Tokens | B3 |
 | 6 | KV namespace id | `npx wrangler kv namespace create stockflow_kv` | B7 |
-| 7 | Paystack secret + public key | paystack.com dashboard | B5 |
+| 7 | Paystack secret + public key | paystack.com dashboard | B5, B11 |
 | 8 | Strong session password | generate yourself | B7 |
+| 9 | **Storefront origin(s)** | the domain the Next.js site will run on | B8 (CORS) |
+| 10 | **Storefront API key** | generated by `scripts/create-api-key.ts` | B10 |
 
 ⚠️ **Items 3, 5 and 6 are the three you must fill into `wrangler.local.toml`.**
 They are placeholders in the committed `wrangler.toml`. Until item 3 is real, every
@@ -604,12 +857,28 @@ Backend is complete when:
 - [x] No secret is in the repository
 - [ ] **Trash → purge removes the real R2 object** — B3
 - [ ] **Provisioning creates a second client with no shared data** — B1
-- [ ] **An order reduces stock exactly once, even with webhook retries** — B4, B5
+- [ ] **An order reduces stock exactly once, even with webhook retries** — B4, B5, B11
 - [ ] **App runs on Cloudflare Pages with remote D1 + R2 + KV** — B7
-- [ ] **The test suite exists** — 52 invariants described, 0 written
+- [ ] **The storefront can read the catalogue from another origin** — B8
+- [ ] **A website checkout lands in `/orders` and reduces stock** — B9
+- [ ] **Only the shop's website can post orders** — B10
+- [ ] **A Paystack webhook flips an order to paid exactly once** — B11
+- [ ] **Totals are server-computed, never trusted from the client** — B12
+- [ ] **No public endpoint exposes cost, margin or customer PII** — B8, B9, B15
+- [ ] **The test suite exists** — 70 invariants described, 0 written
 
-⚠️ **Nine of thirteen done.** The four that remain are the sales side, the
-remote infrastructure, and the tests.
+⚠️ **Eight of nineteen done.** The remaining eleven are the public/storefront
+half, the remote infrastructure, and the tests. The admin backend is finished;
+**the website-facing backend is not.**
+
+---
+
+## Quick answer — "can the storefront go live today?"
+
+**No.** The website can read a product list, and that is all. It cannot fetch one
+product with variants and stock, cannot submit an order, cannot authenticate, and
+cannot receive a payment confirmation. Those four things are **B8 → B11**, roughly
+**12 focused hours**.
 
 ---
 
@@ -624,3 +893,5 @@ remote infrastructure, and the tests.
 | 2026-10-17 | Numeric validation fixed in four layers (shared formatter / API guard / form validation / repair migration `0004`). Movements string-concatenation bug fixed — it corrupted the stock ledger, not just a display field. |
 | 2026-10-17 | Customer PII rule locked: staff sees name + order history, not phone/email/address. Built into the B4 schema as `INV-X-009`. **No schema or middleware change** — the existing `admin`/`member`/`viewer` model stands, so staff can correct her own errors. |
 | 2026-10-17 | Demo → production cleanup: `DATA-FLOW.md` written, `/analytics` wired to real data (was hardcoded zeros), `/orders` + `/customers` hidden, demo credentials banner and `NUXT_PUBLIC_DEMO` removed. |
+| 2026-10-30 | **Storefront gap recorded.** Audited all 61 API routes: only `GET /api/public/products` serves the website. Added §1.6 (built vs missing), phased **B8–B16** for the storefront contract, and a critical path (B8 → B9 → B10 → B11). Marked `orders.status` as missing the `unmatched` value the sync spec requires. |
+| 2026-10-30 | Order-form fix: `crypto.randomUUID()` is secure-context only, so `/orders/new` died over a plain-HTTP LAN IP. Replaced the three client calls with `app/utils/uuid.ts`. Not a backend change, recorded because it blocked beta testing over the WSL address. |
