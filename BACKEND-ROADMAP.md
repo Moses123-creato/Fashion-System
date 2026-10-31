@@ -86,16 +86,17 @@ verification, not missing features.
 | 0009 | `variant_stock_ownership` | **Moved parent opening stock to the first variant and zeroed the parent** — data-only migration |
 | 0010 | `manual_price_override` | **Per-line manual price override** on an order item, with the reason captured |
 
-⚠️ **Two migration folders, and they disagree.** `server/database/migrations/` is the
-one NuxtHub applies (`hub.database: true`, no override). But `drizzle.config.ts` has
-`out: './migrations'`, so `npm run db:generate` writes to the **root** folder —
-which nothing applies. The two journals differ only in timestamps and the `0000`
-tag (`sudden_baron_strucker` vs `ancient_stellaris`), so no migration has actually
-been lost yet. Fix before the next schema change: set `out: './server/database/migrations'`
-and delete the duplicate folder, or the next migration will silently never run.
+⚠️ **Two migration folders, and they disagreed.** `server/database/migrations/` is the
+one NuxtHub applies (`hub.database: true`, no override). `drizzle.config.ts` used to
+point `out` at the **root** `migrations/`, which nothing applies — 0010 only reached
+the database because it was copied by hand. ✅ **Fixed 2026-10-31:** `out` now targets
+`server/database/migrations`. The stale root folder still exists; delete it once the
+next migration has been generated and applied.
 
-⚠️ **Migration 0010 is where the storefront hits a wall:** `orders.status` still has
-no `unmatched` value, which the sync contract needs for unknown SKUs (B9).
+⚠️ **`orders.status` has no `unmatched` value** — the sync contract needs it for
+unknown SKUs (B9). This is **not** a migration: the column is plain `text`, with no
+`CHECK` constraint. The gates are the Drizzle enum and the `CREATABLE_STATUSES`
+allowlist in `server/api/orders/index.post.ts`. Both are app-level.
 
 ### Exact units — how money and quantity are stored
 
@@ -248,7 +249,7 @@ Supporting pieces the storefront needs that also do not exist:
 | API-key auth for the website | ❌ none | Contract says `X-Stockflow-Key`; no `api_keys` table, no middleware. |
 | Per-key rate limiting | ❌ none | The write path must not be floodable. |
 | Variants in the public feed | ❌ missing | `GET /api/public/products` returns no size/colour and no stock. |
-| `unmatched` order status | ❌ **not in the enum** | Contract requires unknown SKUs to save as `unmatched` without touching stock. Needs a migration. |
+| `unmatched` order status | ❌ **not in the TypeScript enum** | Contract requires unknown SKUs to save as `unmatched` without touching stock. **No migration needed** — `orders.status` is plain `text`, there is no `CHECK` constraint. Two edits: the Drizzle enum and the runtime allowlist. |
 | Webhook idempotency store | ❌ missing | No `webhook_events` table. Provider retries would double-credit. |
 | Shipping / delivery pricing | ❌ missing | No zones, rates or free-delivery threshold. |
 | Discount code validation | ❌ table exists, no API | `discounts` is created but unreachable. |
@@ -683,11 +684,13 @@ stock exactly once.
 website has no path in.
 
 - [ ] `POST /api/public/orders` — accepts the payload in §2.3 of the sync spec
-- [ ] **Migration:** add `'unmatched'` to the `orders.status` enum
-      ⚠️ The enum is validated at write time; without this, an unknown-SKU order
-      cannot be saved and the whole checkout 500s instead of degrading safely.
-      ⚠️ Fix the `drizzle.config.ts` `out` path first (see §1.1) or the migration
-      lands in `migrations/`, which NuxtHub never applies.
+- [ ] **Schema enum:** add `'unmatched'` to `orders.status` in `schema.ts`,
+      and to `CREATABLE_STATUSES` in `server/api/orders/index.post.ts`
+      ⚠️ **No migration required.** `orders.status` is plain `text` with no `CHECK`
+      constraint (verified in `0008_sales_structure.sql`). The gates are the Drizzle
+      TypeScript union and the runtime `CREATABLE_STATUSES` allowlist, both app-level.
+      ⚠️ Also add the label/badge to `app/utils/orders.ts` (`ORDER_STATUS_META`),
+      or staff see a raw `unmatched` string in `/orders`.
 - [ ] **SKU resolution**: `sku` + optional variant → `productId` / `variantId`.
       Unknown SKU → `status = 'unmatched'`, **no stock movement**, staff resolve by hand.
       A website typo must never decrement the wrong product.
@@ -909,3 +912,4 @@ cannot receive a payment confirmation. Those four things are **B8 → B11**, rou
 | 2026-10-17 | Demo → production cleanup: `DATA-FLOW.md` written, `/analytics` wired to real data (was hardcoded zeros), `/orders` + `/customers` hidden, demo credentials banner and `NUXT_PUBLIC_DEMO` removed. |
 | 2026-10-30 | **Storefront gap recorded.** Audited all 61 API routes: only `GET /api/public/products` serves the website. Added §1.6 (built vs missing), phased **B8–B16** for the storefront contract, and a critical path (B8 → B9 → B10 → B11). Marked `orders.status` as missing the `unmatched` value the sync spec requires. |
 | 2026-10-30 | Order-form fix: `crypto.randomUUID()` is secure-context only, so `/orders/new` died over a plain-HTTP LAN IP. Replaced the three client calls with `app/utils/uuid.ts`. Not a backend change, recorded because it blocked beta testing over the WSL address. |
+| 2026-10-31 | **`drizzle.config.ts` `out` repointed** to `server/database/migrations`, the only folder NuxtHub applies. `npx drizzle-kit check` passes against the new path. Root `migrations/` is stale and can be deleted. **Corrected a wrong claim:** `unmatched` needs **no migration** — `orders.status` is plain `text` with no `CHECK`; only the Drizzle enum and `CREATABLE_STATUSES` gate it. |
