@@ -19,9 +19,76 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "nuxt-session"
+      },
+      "storefrontKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Stockflow-Key",
+        "description": "Server-to-server key for storefront writes. The raw key lives in the Next.js server environment only; Stockflow stores its SHA-256 digest."
       }
     },
     "schemas": {
+      "StorefrontOrder": {
+        "type": "object",
+        "required": ["external_id", "customer", "items"],
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "The website's own order id. The idempotency key."
+          },
+          "payment_provider": { "type": "string" },
+          "payment_reference": { "type": "string" },
+          "payment_status": {
+            "type": "string",
+            "enum": ["pending"],
+            "description": "A caller may only declare a pending payment; the provider webhook confirms it."
+          },
+          "currency": { "type": "string" },
+          "subtotal": { "type": "number", "minimum": 0 },
+          "shipping_total": { "type": "number", "minimum": 0 },
+          "total": { "type": "number", "minimum": 0 },
+          "notes": { "type": "string", "maxLength": 2000 },
+          "customer": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "external_id": { "type": "string" },
+              "name": { "type": "string" },
+              "email": { "type": "string" },
+              "phone": { "type": "string" }
+            }
+          },
+          "delivery_address": {
+            "type": "object",
+            "required": ["line1", "city", "state"],
+            "properties": {
+              "line1": { "type": "string" },
+              "line2": { "type": "string" },
+              "city": { "type": "string" },
+              "state": { "type": "string" },
+              "country": { "type": "string" },
+              "postal_code": { "type": "string" }
+            }
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": ["quantity"],
+              "properties": {
+                "external_id": { "type": "string" },
+                "sku": { "type": "string" },
+                "name": { "type": "string" },
+                "variant": { "type": "string" },
+                "quantity": { "type": "number", "exclusiveMinimum": 0 },
+                "unit_price": { "type": "number", "minimum": 0 }
+              }
+            }
+          }
+        }
+      },
       "Product": {
         "type": "object",
         "required": [
@@ -1434,6 +1501,94 @@
           },
           "404": {
             "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/public/inventory": {
+      "get": {
+        "summary": "GET /api/public/inventory",
+        "description": "Live stock levels for the storefront. Identity and stock only — no price, description or media. Public and cacheable.",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Stock levels for every visible product"
+          },
+          "304": {
+            "description": "Not modified — ETag matched"
+          }
+        }
+      }
+    },
+    "/api/public/orders": {
+      "post": {
+        "summary": "POST /api/public/orders",
+        "description": "Website checkout. Requires the storefront API key. The order is created pending payment; stock is deducted when the provider confirms payment, not here. A replayed external_id returns the original order.",
+        "tags": [
+          "public"
+        ],
+        "security": [
+          {
+            "storefrontKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorefrontOrder"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order created"
+          },
+          "200": {
+            "description": "Order already recorded — idempotent replay"
+          },
+          "400": {
+            "description": "Invalid payload, non-positive quantity, currency mismatch, or a payment_status other than pending"
+          },
+          "401": {
+            "description": "Missing or invalid storefront API key"
+          }
+        }
+      }
+    },
+    "/api/public/products/:id": {
+      "get": {
+        "summary": "GET /api/public/products/:id",
+        "description": "Single storefront product. A missing, inactive or raw-material product is a 404, never a 403.",
+        "tags": [
+          "public"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Product detail with variants and stock"
+          },
+          "304": {
+            "description": "Not modified — ETag matched"
+          },
+          "400": {
+            "description": "Product id is required"
+          },
+          "404": {
+            "description": "Product not found or not public"
           }
         }
       }

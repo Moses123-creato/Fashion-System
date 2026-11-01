@@ -78,6 +78,13 @@
       "when": 1793033703740,
       "tag": "0010_manual_price_override",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1793400000000,
+      "tag": "0011_storefront_payment_reference",
+      "breakpoints": true
     }
   ]
 }

@@ -663,6 +663,10 @@ export const orders = sqliteTable(
         'confirmed',
         'pending',
         'paid',
+        // A website order whose SKU did not resolve. Saved in full so staff can
+        // fix it by hand; stock is never touched. No migration is involved —
+        // this column is plain text, and the enum below is the only gate.
+        'unmatched',
         'payment_review',
         'fulfilled',
         'cancelled',
@@ -679,6 +683,11 @@ export const orders = sqliteTable(
       .default('pending')
       .notNull(),
     paymentProvider: text('payment_provider'),
+    // The provider's reference for the checkout that created this order. Stored
+    // on the order (not only on `payments`) because the payment row is written
+    // when the money is confirmed — B11's webhook matches on this value.
+    // Unique, so a replayed checkout cannot open a second order.
+    paymentReference: text('payment_reference'),
     sessionId: text('session_id'),
     discountId: text('discount_id').references(() => discounts.id, {
       onDelete: 'set null',
@@ -706,6 +715,7 @@ export const orders = sqliteTable(
     index('idx_orders_status').on(table.status),
     index('idx_orders_payment_status').on(table.paymentStatus),
     index('idx_orders_created').on(table.createdAt),
+    uniqueIndex('idx_orders_payment_reference').on(table.paymentReference),
   ]
 );
 

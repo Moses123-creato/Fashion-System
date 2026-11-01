@@ -3,6 +3,7 @@ export type OrderStatus =
   | 'confirmed'
   | 'pending'
   | 'paid'
+  | 'unmatched'
   | 'payment_review'
   | 'fulfilled'
   | 'cancelled'
@@ -25,6 +26,12 @@ export const ORDER_STATUS_META: Record<
   paid: {
     label: 'Paid',
     class: 'bg-success-muted text-success border-success/25',
+  },
+  // A website order whose SKU did not resolve. Stock was never touched, so this
+  // is a "fix the line" job, not a payment problem.
+  unmatched: {
+    label: 'Unmatched',
+    class: 'bg-destructive-muted text-destructive border-destructive/25',
   },
   payment_review: {
     label: 'Review',
@@ -51,6 +58,7 @@ export const ORDER_STATUS_OPTIONS = [
   { value: 'confirmed', label: 'Confirmed' },
   { value: 'pending', label: 'Pending payment' },
   { value: 'paid', label: 'Paid' },
+  { value: 'unmatched', label: 'Unmatched' },
   { value: 'payment_review', label: 'Payment review' },
   { value: 'fulfilled', label: 'Fulfilled' },
   { value: 'cancelled', label: 'Cancelled' },

@@ -34,14 +34,28 @@ export default defineEventHandler(async (event) => {
       '/api/__migrate',
       '/api/__seed',
       '/api/__clear',
-      // Public storefront feed. Read-only, exposes active products and media
-      // marked visibility='public' only.
-      '/api/public/products',
-      '/api/public/products/',
     ];
 
     // These routes have their own secret-based protection
     if (publicRoutes.includes(path)) {
+      return;
+    }
+
+    // ==========================================================================
+    // PUBLIC STOREFRONT API — reads open, writes keyed
+    // ==========================================================================
+    // The catalogue is world-readable by design. Reads pass straight through.
+    //
+    // Writes (today only `POST /api/public/orders`) are server-to-server and
+    // must prove they hold a storefront API key. The check runs **here**, not in
+    // the handler, so a future write route cannot forget it and an unkeyed
+    // request never reaches route code.
+    if (path === '/api/public' || path.startsWith('/api/public/')) {
+      if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+        return;
+      }
+
+      await requireStorefrontKey(event);
       return;
     }
 

@@ -174,6 +174,17 @@ const actions = computed<OrderAction[]>(() => {
           confirm: 'Cancel this order? Stock will be restored.',
         },
       ];
+    case 'unmatched':
+      return [
+        { status: 'confirmed', label: 'Mark confirmed', variant: 'secondary' },
+        {
+          status: 'cancelled',
+          label: 'Cancel order',
+          variant: 'destructive',
+          confirm:
+            'Cancel this unmatched order? No stock moved, so there is nothing to restore.',
+        },
+      ];
     case 'paid':
       return [
         { status: 'fulfilled', label: 'Mark fulfilled', variant: 'primary' },

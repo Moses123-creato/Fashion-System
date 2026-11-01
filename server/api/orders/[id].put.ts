@@ -12,6 +12,10 @@ const ALLOWED: Record<OrderStatus, OrderStatus[]> = {
   draft: ['confirmed', 'paid', 'cancelled'],
   confirmed: ['paid', 'cancelled'],
   pending: ['confirmed', 'paid', 'cancelled'],
+  // A website order whose SKU did not resolve. Staff fix it by hand and then
+  // move it on. Only the lines that *did* resolve can post stock, so marking an
+  // unmatched order paid never guesses at the missing product.
+  unmatched: ['confirmed', 'paid', 'cancelled'],
   paid: ['fulfilled', 'cancelled'],
   payment_review: ['paid', 'cancelled'],
   fulfilled: ['closed', 'cancelled'],

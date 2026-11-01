@@ -20,11 +20,23 @@ export interface CustomerDetails {
 }
 
 export interface OrderLineInput {
+  /**
+   * Empty string means "the website sent a SKU we could not resolve". Such a
+   * line is stored with `product_id = NULL`, never posted to the ledger, and
+   * parks the order in `unmatched` for staff to fix. `createOrder` only accepts
+   * it when the caller passes `allowUnmatched`.
+   */
   productId: string;
   variantId?: string | null;
   quantity: number;
   unitPrice?: number | null;
   priceOverrideReason?: string | null;
+
+  // Website lines only. Kept on an unresolved line so the order still reads
+  // correctly to staff even though nothing could be matched.
+  sku?: string | null;
+  name?: string | null;
+  variantName?: string | null;
 }
 
 export interface OrderPaymentInput {
@@ -50,11 +62,22 @@ export interface CreateOrderInput {
   discount?: number;
   delivery?: number;
   payment?: OrderPaymentInput | null;
+  /**
+   * Provider's checkout reference, recorded on the order at creation. This is
+   * NOT a settled payment — `payment.reference` is. The two are separate on
+   * purpose: the website opens an order before money moves, and B11's webhook
+   * later matches this value to confirm it.
+   */
+  paymentReference?: string | null;
+  paymentProvider?: string | null;
+  /** Allow website lines whose SKU did not resolve. Staff paths must not set it. */
+  allowUnmatched?: boolean;
   sessionId?: string | null;
   currency?: string;
 }
 
 export interface ResolvedLine {
+  /** Empty string means the line could not be resolved to a product. */
   productId: string;
   variantId: string | null;
   productName: string;
@@ -326,7 +349,7 @@ export async function resolveAddress(
 export async function loadOrderLines(
   db: Db,
   items: OrderLineInput[],
-  options: { channel?: string } = {}
+  options: { channel?: string; allowUnmatched?: boolean } = {}
 ): Promise<ResolvedLine[]> {
   if (!Array.isArray(items) || items.length === 0) {
     throw createError({ statusCode: 400, message: 'At least one order item is required' });
@@ -335,11 +358,27 @@ export async function loadOrderLines(
   const merged = new Map<string, OrderLineInput>();
   for (const item of items) {
     const productId = cleanText(item?.productId);
-    if (!productId) {
+    const sku = cleanText(item?.sku);
+    const name = cleanText(item?.name);
+
+    if (!productId && !options.allowUnmatched) {
       throw createError({ statusCode: 400, message: 'Every order item needs a productId' });
     }
+
+    // A website line whose SKU did not resolve still has to be stored, so it
+    // needs at least enough text for staff to recognise it.
+    if (!productId && !sku && !name) {
+      throw createError({
+        statusCode: 400,
+        message: 'An unresolved order item needs a sku or a name',
+      });
+    }
+
     const variantId = cleanText(item?.variantId);
-    const key = `${productId}:${variantId ?? ''}`;
+    const key = productId
+      ? `${productId}:${variantId ?? ''}`
+      : `sku:${sku ?? name}`;
+
     const quantity = Number(item.quantity);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw createError({
@@ -354,6 +393,15 @@ export async function loadOrderLines(
       throw createError({
         statusCode: 400,
         message: 'A manual unit price must be a non-negative number',
+      });
+    }
+
+    // Nothing can price an unresolved line from the catalogue, so the website's
+    // figure is the only record of what the customer agreed to pay.
+    if (!productId && unitPrice === null) {
+      throw createError({
+        statusCode: 400,
+        message: 'An unresolved order item needs the unit price the website charged',
       });
     }
 
@@ -381,17 +429,42 @@ export async function loadOrderLines(
     }
 
     merged.set(key, {
-      productId,
+      productId: productId ?? '',
       variantId,
       quantity,
       unitPrice,
       priceOverrideReason,
+      sku,
+      name,
+      variantName: cleanText(item.variantName),
     });
   }
 
   const lines: ResolvedLine[] = [];
 
   for (const item of merged.values()) {
+    if (!item.productId) {
+      const quantity = Math.round(item.quantity * 1000) / 1000;
+      const unitPrice = roundMoney(Number(item.unitPrice ?? 0));
+
+      lines.push({
+        productId: '',
+        variantId: null,
+        productName: item.name ?? item.sku ?? 'Unmatched item',
+        variantName: item.variantName ?? null,
+        sku: item.sku ?? null,
+        quantity,
+        unitPrice,
+        listUnitPrice: unitPrice,
+        priceOverrideReason: null,
+        lineTotal: roundMoney(unitPrice * quantity),
+        costPrice: 0,
+        available: 0,
+        stockSource: 'product',
+      });
+      continue;
+    }
+
     const product = await db.query.products.findFirst({
       where: eq(tables.products.id, item.productId),
     });
@@ -653,6 +726,10 @@ export async function postOrderStock(
   const posted: ResolvedLine[] = [];
   try {
     for (const line of lines) {
+      // An unresolved website line has no product to deduct. It must never
+      // reach the ledger, and nothing is owed to it if the order is cancelled.
+      if (!line.productId) continue;
+
       await deductLine(db, line, orderNumber, reason);
       posted.push(line);
     }
@@ -833,6 +910,18 @@ export async function createOrder(db: Db, input: CreateOrderInput) {
     if (existing) return { order: existing, created: false };
   }
 
+  // A replayed checkout must not open a second order. `external_id` is the
+  // website's key; this is the provider's, which catches a replay that arrives
+  // before the website has recorded its own id.
+  const orderPaymentReference = cleanText(input.paymentReference);
+
+  if (orderPaymentReference) {
+    const existingOrder = await db.query.orders.findFirst({
+      where: eq(tables.orders.paymentReference, orderPaymentReference),
+    });
+    if (existingOrder) return { order: existingOrder, created: false };
+  }
+
   const channel = cleanText(input.channel) ?? 'manual';
   const manualChannel = channel === 'manual';
   const suppliedPaymentReference = cleanText(input.payment?.reference);
@@ -853,7 +942,10 @@ export async function createOrder(db: Db, input: CreateOrderInput) {
     }
   }
 
-  const lines = await loadOrderLines(db, input.items, { channel });
+  const lines = await loadOrderLines(db, input.items, {
+    channel,
+    allowUnmatched: input.allowUnmatched,
+  });
   const totals = calcOrderTotals(lines, input.discount, input.delivery);
 
   if (input.payment?.status && input.payment.status !== 'succeeded') {
@@ -971,7 +1063,11 @@ export async function createOrder(db: Db, input: CreateOrderInput) {
     status: requestedStatus,
     channel,
     paymentStatus: paidAtCreation ? ('paid' as const) : ('pending' as const),
-    paymentProvider: input.payment?.provider ?? (paidAtCreation ? 'manual' : null),
+    paymentProvider:
+      input.paymentProvider ??
+      input.payment?.provider ??
+      (paidAtCreation ? 'manual' : null),
+    paymentReference: orderPaymentReference,
     sessionId: cleanText(input.sessionId),
     discountId: null,
     currency: cleanText(input.currency) ?? 'NGN',
@@ -1069,6 +1165,12 @@ export async function createOrder(db: Db, input: CreateOrderInput) {
         where: eq(tables.orders.externalId, input.externalId),
       });
       if (raced) return { order: raced, created: false };
+    }
+    if (orderPaymentReference) {
+      const racedOrder = await db.query.orders.findFirst({
+        where: eq(tables.orders.paymentReference, orderPaymentReference),
+      });
+      if (racedOrder) return { order: racedOrder, created: false };
     }
     if (paymentReference) {
       const racedPayment = await db.query.payments.findFirst({

@@ -1,7 +1,9 @@
 # Web to Inventory Sync — Stockflow
 
 **Status:** Phase 1 built; Phase 2 APIs and list pages built (B4, 2026-10-25).
-The manual order form is still pending; public API + payments pending.
+Phase 3 built (B8 + B9, 2026-10-31): catalogue reads, live stock and website
+order intake are live. The public API is now key-gated; payments (Phase 4) and
+the Next.js site (Phase 5) are still pending.
 **Date:** 2026-10-07 · **Updated:** 2026-10-25
 **Branch:** `new-client-design`
 **Supersedes:** all WooCommerce integration work (struck out)
@@ -56,14 +58,14 @@ dev utilities).
 
 ### 1.2 Built in B4 vs still missing
 
-| Item | State (2026-10-25) |
+| Item | State (updated 2026-10-31) |
 |---|---|
 | `orders`, `order_items`, `customers`, `payments` tables | ✅ Built and migrated in B4 |
 | `/orders` page | ✅ List, status filter and sales tiles; **detail, create and status-action UI not built** |
 | `/customers` page | ✅ List and search; **detail, create and edit UI not built** |
 | Returns / refunds | 🟡 Tables only; **no API or UI**. `/returns` was removed by client decision |
 | Manual order form | ⬜ **Not built.** Order creation currently exists only as `POST /api/orders` |
-| Public write API for the website | ⬜ Pending Phase 3 |
+| Public write API for the website | ✅ **Built (B9, 2026-10-31)** — `POST /api/public/orders`, key-gated, idempotent, unknown SKU → `unmatched` |
 | Webhook receiver | ⬜ Pending Phase 4 |
 
 **Answers to the two questions asked, updated after B4:**
@@ -284,10 +286,19 @@ Manual order entry must produce **the same** `stock_movements` rows as a website
 One code path, two doors in. The API already guarantees that; only the staff-facing
 form is missing.
 
-### Phase 3 — Public API (P0) ⬜ **NEXT**
+### Phase 3 — Public API (P0) ✅ **BUILT** (B8 + B9, 2026-10-31)
 
-`/api/public/*` behind the API key. Read-only catalogue first, then orders.
-`GET /api/public/products` exists; the authenticated checkout/write endpoints do not.
+`/api/public/*` behind the API key. Reads are open; writes need `X-Stockflow-Key`.
+
+- `GET /api/public/products`, `/products/:id`, `/inventory` — B8
+- `POST /api/public/orders` — B9. Idempotent on `external_id` **and**
+  `payment_reference`, so a replayed checkout returns the original order.
+- Unknown / inactive / raw-material SKU → `status = 'unmatched'`, **no stock
+  movement**. Staff resolve by hand in `/orders`.
+- Deliberate: **no `payments` row and no stock deduction at creation.** The order
+  arrives `pending`; Phase 4 writes the payment row and posts the stock.
+
+Still missing from this phase: rate limiting (B10).
 
 ### Phase 4 — Payments (P0)
 
